@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from scipy.optimize import differential_evolution, nnls
 from scipy.signal import fftconvolve
 
@@ -327,57 +328,104 @@ def make_plots(
     summary: pd.DataFrame,
     holdout_id: int,
     fits: list[FitResult],
-) -> None:
-    plt.style.use("seaborn-v0_8-whitegrid")
+) -> dict[str, go.Figure]:
+    """Build interactive Plotly diagnostics and save standalone HTML files."""
+    for obsolete in output_dir.glob("*.png"):
+        obsolete.unlink()
 
-    sample = audit.loc[audit.index[: min(len(audit), 30 * 24 * 12)]]
-    fig, ax = plt.subplots(figsize=(13, 4.5))
-    ax.plot(sample.index, sample["baseflow_tsf"], lw=1.0, label="FlowFinity lstBaseflowTs.tsf")
-    ax.plot(sample.index, sample["baseflow"], lw=1.0, label="dryweather.ipynb CSV baseflow")
-    ax.set(title="Two baseflow products are related but not identical", ylabel="Flow (MGD)")
-    ax.legend(ncol=2)
-    fig.tight_layout()
-    fig.savefig(output_dir / "baseflow_provenance.png", dpi=160)
-    plt.close(fig)
+    sample = audit.iloc[: min(len(audit), 30 * 24 * 12)]
+    provenance_fig = go.Figure()
+    provenance_fig.add_trace(go.Scattergl(
+        x=sample.index, y=sample["baseflow_tsf"], mode="lines",
+        name="FlowFinity lstBaseflowTs.tsf", line=dict(width=1.2, color="#4C78A8"),
+    ))
+    provenance_fig.add_trace(go.Scattergl(
+        x=sample.index, y=sample["baseflow"], mode="lines",
+        name="dryweather.ipynb CSV baseflow", line=dict(width=1.2, color="#F58518"),
+    ))
+    provenance_fig.update_layout(
+        title="Two baseflow products are related but not identical",
+        xaxis_title="Date", yaxis_title="Flow (MGD)", template="plotly_white",
+        hovermode="x unified", height=500,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    )
+    provenance_fig.update_xaxes(rangeslider_visible=True)
+    provenance_fig.write_html(output_dir / "baseflow_provenance.html", include_plotlyjs="cdn")
 
     event_mask = np.zeros(len(ts), dtype=bool)
     for row in summary.itertuples(index=False):
         event_mask |= (ts.index >= row.start) & (ts.index <= row.end)
-    event_view = ts.copy()
-    event_view.loc[~event_mask, ["stormflow_mgd"]] = np.nan
-    fig, axes = plt.subplots(2, 1, figsize=(14, 7), sharex=True, gridspec_kw={"height_ratios": [1, 3]})
+    observed_events = ts["stormflow_mgd"].to_numpy(copy=True)
+    observed_events[~event_mask] = np.nan
     wet = ts["rainfall_in"] > 0
-    axes[0].bar(ts.index[wet], ts.loc[wet, "rainfall_in"], width=0.008, color="#4c78a8")
-    axes[0].invert_yaxis()
-    axes[0].set_ylabel("Rain (in/15 min)")
-    axes[1].plot(event_view.index, event_view["stormflow_mgd"], color="black", lw=1.0, label="Observed stormflow")
-    colors = ["#f58518", "#54a24b"]
+    colors = ["#F58518", "#54A24B"]
+
+    global_fig = make_subplots(
+        rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.06,
+        row_heights=[0.22, 0.78], subplot_titles=("Rainfall", "All catalog events fitted together"),
+    )
+    global_fig.add_trace(go.Bar(
+        x=ts.index[wet], y=ts.loc[wet, "rainfall_in"], name="Rainfall",
+        marker_color="#4C78A8", hovertemplate="%{x}<br>%{y:.3f} in<extra></extra>",
+    ), row=1, col=1)
+    global_fig.add_trace(go.Scattergl(
+        x=ts.index, y=observed_events, mode="lines", name="Observed stormflow",
+        line=dict(color="#111111", width=1.4), connectgaps=False,
+    ), row=2, col=1)
     for fit, color in zip(fits, colors):
         pred = fit.prediction_mgd.copy()
         pred[~event_mask] = np.nan
-        axes[1].plot(event_view.index, pred, color=color, lw=0.9, alpha=0.9, label=fit.model)
-    axes[1].set(ylabel="Stormflow (MGD)", title="Global calibration: all catalog events fitted together")
-    axes[1].legend(ncol=3)
-    fig.tight_layout()
-    fig.savefig(output_dir / "global_event_fit.png", dpi=160)
-    plt.close(fig)
+        global_fig.add_trace(go.Scattergl(
+            x=ts.index, y=pred, mode="lines", name=fit.model,
+            line=dict(color=color, width=1.1), connectgaps=False,
+        ), row=2, col=1)
+    global_fig.update_yaxes(title_text="Rain (in/15 min)", autorange="reversed", row=1, col=1)
+    global_fig.update_yaxes(title_text="Stormflow (MGD)", rangemode="tozero", row=2, col=1)
+    global_fig.update_xaxes(title_text="Date", rangeslider_visible=True, row=2, col=1)
+    global_fig.update_layout(
+        title="MU-UM-019 global RTK calibration", template="plotly_white",
+        hovermode="x unified", height=850, barmode="overlay",
+        legend=dict(orientation="h", y=-0.16),
+    )
+    global_fig.write_html(output_dir / "global_event_fit.html", include_plotlyjs="cdn")
 
     held = summary.loc[summary["event_id"] == holdout_id].iloc[0]
     window = ts.loc[(ts.index >= held.start - pd.Timedelta(hours=12)) & (ts.index <= held.end + pd.Timedelta(hours=12))]
     loc = ts.index.get_indexer(window.index)
-    fig, axes = plt.subplots(2, 1, figsize=(13, 6), sharex=True, gridspec_kw={"height_ratios": [1, 3]})
-    axes[0].bar(window.index, window["rainfall_in"], width=0.008, color="#4c78a8")
-    axes[0].invert_yaxis()
-    axes[0].set_ylabel("Rain (in/15 min)")
-    axes[1].plot(window.index, window["stormflow_mgd"], color="black", lw=1.5, label="Observed stormflow")
+    holdout_fig = make_subplots(
+        rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.07,
+        row_heights=[0.24, 0.76], subplot_titles=("Rainfall", f"Held-out event {holdout_id}"),
+    )
+    holdout_fig.add_trace(go.Bar(
+        x=window.index, y=window["rainfall_in"], name="Rainfall", marker_color="#4C78A8",
+        hovertemplate="%{x}<br>%{y:.3f} in<extra></extra>",
+    ), row=1, col=1)
+    holdout_fig.add_trace(go.Scattergl(
+        x=window.index, y=window["stormflow_mgd"], mode="lines",
+        name="Observed stormflow", line=dict(color="#111111", width=2.0),
+    ), row=2, col=1)
     for fit, color in zip(fits, colors):
-        axes[1].plot(window.index, fit.prediction_mgd[loc], color=color, lw=1.2, label=fit.model)
-    axes[1].axvspan(held.start, held.end, color="#b279a2", alpha=0.12, label=f"Held-out event {holdout_id}")
-    axes[1].set(ylabel="Stormflow (MGD)", title=f"Temporal validation on held-out event {holdout_id}")
-    axes[1].legend(ncol=2)
-    fig.tight_layout()
-    fig.savefig(output_dir / "heldout_event.png", dpi=180)
-    plt.close(fig)
+        holdout_fig.add_trace(go.Scattergl(
+            x=window.index, y=fit.prediction_mgd[loc], mode="lines", name=fit.model,
+            line=dict(color=color, width=1.5),
+        ), row=2, col=1)
+    holdout_fig.add_vrect(
+        x0=held.start, x1=held.end, fillcolor="#B279A2", opacity=0.12,
+        layer="below", line_width=0, row=2, col=1,
+    )
+    holdout_fig.update_yaxes(title_text="Rain (in/15 min)", autorange="reversed", row=1, col=1)
+    holdout_fig.update_yaxes(title_text="Stormflow (MGD)", rangemode="tozero", row=2, col=1)
+    holdout_fig.update_xaxes(title_text="Date", rangeslider_visible=True, row=2, col=1)
+    holdout_fig.update_layout(
+        title=f"Temporal validation on held-out event {holdout_id}", template="plotly_white",
+        hovermode="x unified", height=720, legend=dict(orientation="h", y=-0.18),
+    )
+    holdout_fig.write_html(output_dir / "heldout_event.html", include_plotlyjs="cdn")
+    return {
+        "baseflow_provenance": provenance_fig,
+        "global_event_fit": global_fig,
+        "heldout_event": holdout_fig,
+    }
 
 
 def run_experiment(
@@ -479,7 +527,7 @@ def run_experiment(
         },
     }
     (output_dir / "best_parameters.json").write_text(json.dumps(fit_payload, indent=2), encoding="utf-8")
-    make_plots(output_dir, ts, audit, summary, holdout_id, fits)
+    figures = make_plots(output_dir, ts, audit, summary, holdout_id, fits)
 
     print("\nData provenance")
     print(json.dumps(provenance, indent=2))
@@ -508,6 +556,7 @@ def run_experiment(
         "parameters": parameters,
         "predictions": predictions,
         "selected_model": selected_model,
+        "figures": figures,
     }
 
 
