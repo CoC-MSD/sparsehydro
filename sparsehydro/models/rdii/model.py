@@ -40,9 +40,11 @@ from .initial_abstraction import IAModel
 from .rtk_triangle import RTKTriangle
 
 _DEFAULT_RTK = [
-    (0.05, 1.0, 1.5),   # fast
-    (0.03, 12.0, 2.0),  # medium
-    (0.02, 72.0, 3.0),  # slow
+    # R, T, K, and calibration bounds for T [hr].  Separate timing ranges
+    # keep the three default pathways identifiable as fast, medium, and slow.
+    (0.05, 1.0, 1.5, (0.25, 4.0)),    # fast
+    (0.03, 12.0, 2.0, (2.0, 24.0)),   # medium
+    (0.02, 72.0, 3.0, (12.0, 120.0)),  # slow
 ]
 
 _FFT_THRESHOLD = 500
@@ -109,7 +111,8 @@ class RDIIModel(IModel):
         self._ia_model: IModel = ia_model if ia_model is not None else IAModel(units=units)
         if uh_components is None:
             self._uh_components: list[IUnitHydroComponent] = [
-                RTKTriangle(R=R, T=T, K=K) for R, T, K in _DEFAULT_RTK
+                RTKTriangle(R=R, T=T, K=K, T_bounds=T_bounds)
+                for R, T, K, T_bounds in _DEFAULT_RTK
             ]
         else:
             self._uh_components = list(uh_components)

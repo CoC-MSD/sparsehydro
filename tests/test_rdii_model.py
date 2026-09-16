@@ -402,6 +402,17 @@ class TestIAModelSnow(unittest.TestCase):
 
 class TestRTKTriangle(unittest.TestCase):
 
+    def test_custom_T_bounds_are_registered(self):
+        tri = RTKTriangle(T=2.0, T_bounds=(0.25, 4.0))
+        tri.initialize()
+        parameter = tri.get_scalar_parameter("T")
+        self.assertEqual(parameter.lower_bound, 0.25)
+        self.assertEqual(parameter.upper_bound, 4.0)
+
+    def test_invalid_T_bounds_raise(self):
+        with self.assertRaises(ValueError):
+            RTKTriangle(T_bounds=(4.0, 0.25))
+
     def test_K_below_one_raises(self):
         with self.assertRaises(ValueError) as ctx:
             RTKTriangle(R=0.05, T=1.0, K=0.5)
@@ -601,6 +612,19 @@ class TestRDIIModel(unittest.TestCase):
             self.assertIn(f"R_{i}", m.scalar_parameter_names)
             self.assertIn(f"uh{i}_T", m.scalar_parameter_names)
             self.assertIn(f"uh{i}_K", m.scalar_parameter_names)
+
+    def test_default_pathways_have_distinct_T_bounds(self):
+        m = RDIIModel()
+        m.initialize()
+        expected = [(0.25, 4.0), (2.0, 24.0), (12.0, 120.0)]
+        actual = [
+            (
+                m.get_scalar_parameter(f"uh{i}_T").lower_bound,
+                m.get_scalar_parameter(f"uh{i}_T").upper_bound,
+            )
+            for i in range(1, 4)
+        ]
+        self.assertEqual(actual, expected)
 
     # --- validate ---
 

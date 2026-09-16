@@ -157,6 +157,20 @@ class TestPlotTimeseries:
         # Bar (rainfall) + Predicted only
         assert len(fig.data) == 2
 
+    def test_long_rainfall_is_visible_at_full_zoom(self):
+        from sparsehydro.visualization import plot_timeseries
+
+        n = 10_000
+        dt = pd.date_range("2022-01-01", periods=n, freq="15min")
+        rain = np.zeros(n)
+        rain[100:140] = 0.01
+        fig = plot_timeseries(dt, rain, np.ones(n), np.ones(n))
+
+        displayed = np.asarray(fig.data[0].y, dtype=float)
+        assert len(displayed) <= 1000
+        assert displayed.sum() == pytest.approx(rain.sum())
+        assert displayed.max() > rain.max()
+
     def test_artifact(self, synthetic_ts):
         from sparsehydro.visualization import plot_timeseries
 

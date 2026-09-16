@@ -41,6 +41,11 @@ class RTKTriangle(IUnitHydroComponent):
     :type T: float
     :param K: Ratio of recession time to time-to-peak (must be > 1).
     :type K: float
+    :param T_bounds: Calibration bounds for ``T`` in hours.  The broad
+        ``(0.1, 240.0)`` default is suitable for a standalone triangle;
+        :class:`RDIIModel` supplies pathway-specific bounds for its default
+        fast, medium, and slow triangles.
+    :type T_bounds: tuple[float, float]
     """
 
     model_name = "rtk-triangle"
@@ -51,6 +56,7 @@ class RTKTriangle(IUnitHydroComponent):
         R: float = 0.05,
         T: float = 1.0,
         K: float = 1.5,
+        T_bounds: tuple[float, float] = (0.1, 240.0),
     ) -> None:
         super().__init__()
         if float(R) < 0.0 or float(R) > 1.0:
@@ -59,9 +65,18 @@ class RTKTriangle(IUnitHydroComponent):
             raise ValueError(f"T must be > 0; got {T!r}")
         if float(K) <= 1.0:
             raise ValueError(f"K must be > 1.0; got {K!r}")
+        if len(T_bounds) != 2:
+            raise ValueError("T_bounds must contain exactly (lower, upper)")
+        T_lower, T_upper = map(float, T_bounds)
+        if T_lower <= 0.0 or T_lower > T_upper:
+            raise ValueError(
+                "T_bounds must satisfy 0 < lower <= upper; "
+                f"got {T_bounds!r}"
+            )
         self.R = float(R)
         self.T = float(T)
         self.K = float(K)
+        self.T_bounds = (T_lower, T_upper)
         self._prepared_df: pd.DataFrame | None = None
         self._dt_hours: float = 1.0
 
@@ -102,7 +117,8 @@ class RTKTriangle(IUnitHydroComponent):
             units="-", description="Fraction of rainfall excess entering the sewer",
         ))
         self.register_scalar_parameter(ScalarParameter(
-            "T", value=self.T, lower_bound=0.1, upper_bound=240.0,
+            "T", value=self.T,
+            lower_bound=self.T_bounds[0], upper_bound=self.T_bounds[1],
             units="hr", description="Time to peak",
         ))
         self.register_scalar_parameter(ScalarParameter(

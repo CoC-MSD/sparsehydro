@@ -31,6 +31,25 @@ try:
     import plotly.graph_objects as go  # type: ignore[import]
     from plotly.subplots import make_subplots  # type: ignore[import]
 
+    def _rainfall_for_display(datetime, rainfall, max_bars: int = 1000):
+        """Aggregate rainfall depths for legible full-record Plotly bars.
+
+        Plotly cannot reliably draw tens of thousands of sub-pixel bars when a
+        multi-year record is fully zoomed out.  Summing consecutive depths into
+        at most ``max_bars`` preserves total rainfall and makes wet periods
+        visible.  Short series retain their native resolution.
+        """
+        t = np.asarray(datetime)
+        rain = np.asarray(rainfall, dtype=float)
+        if t.shape[0] != rain.shape[0]:
+            raise ValueError("datetime and rainfall must have the same length")
+        if len(rain) <= max_bars:
+            return t, rain
+        bin_size = int(np.ceil(len(rain) / max_bars))
+        starts = np.arange(0, len(rain), bin_size)
+        rain_sum = np.add.reduceat(np.nan_to_num(rain, nan=0.0), starts)
+        return t[starts], rain_sum
+
     # ------------------------------------------------------------------
     # plot_timeseries
     # ------------------------------------------------------------------
@@ -75,13 +94,15 @@ try:
             subplot_titles=["Rainfall", "Flow"],
         )
 
+        rain_dt, rain_display = _rainfall_for_display(datetime, rainfall_mm)
         fig.add_trace(
             go.Bar(
-                x=datetime,
-                y=rainfall_mm,
+                x=rain_dt,
+                y=rain_display,
                 name=rainfall_label,
                 marker_color="steelblue",
                 opacity=0.7,
+                hovertemplate="%{x}<br>%{y:.3f}<extra></extra>",
             ),
             row=1,
             col=1,
@@ -1216,14 +1237,16 @@ try:
 
         # ── Row 1: Rainfall ──────────────────────────────────────────────
         if has_rain:
+            rain_dt, rain_display = _rainfall_for_display(datetime, rainfall)
             fig.add_trace(
                 go.Bar(
-                    x=datetime,
-                    y=np.asarray(rainfall, dtype=float),
+                    x=rain_dt,
+                    y=rain_display,
                     name=rainfall_label,
                     marker_color="steelblue",
                     opacity=0.7,
                     showlegend=False,
+                    hovertemplate="%{x}<br>%{y:.3f}<extra></extra>",
                 ),
                 row=1, col=1,
             )
