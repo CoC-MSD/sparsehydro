@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 from ..result import CalibrationResult
+from ..callbacks import ProgressCallback
 
 if TYPE_CHECKING:
     from ..problem import CalibrationProblem
@@ -40,6 +41,14 @@ class ISolver(ABC):
                     minimize_flags=problem.minimize_flags,
                 )
     """
+
+    @staticmethod
+    def _progress_callback(callback=None, verbose: bool = True) -> ProgressCallback:
+        """Compose standard reporting with an optional user callback."""
+        if isinstance(callback, ProgressCallback):
+            callback.reset()
+            return callback
+        return ProgressCallback(verbose=verbose, callback=callback)
 
     @abstractmethod
     def solve(self, problem: "CalibrationProblem", **kwargs) -> CalibrationResult:

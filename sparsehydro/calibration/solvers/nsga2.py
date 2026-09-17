@@ -58,10 +58,13 @@ try:
     class _GenerationCallback(Callback):
         """Appends a GenerationRecord to history and fires the user callback."""
 
-        def __init__(self, user_callback=None, objective_names=None, minimize_flags=None) -> None:
+        def __init__(
+            self, progress_callback, n_gen, objective_names=None, minimize_flags=None
+        ) -> None:
             super().__init__()
             self.history: list[GenerationRecord] = []
-            self._user_callback = user_callback
+            self._progress_callback = progress_callback
+            self._n_gen = n_gen
             self._objective_names = objective_names or []
             self._minimize_flags = minimize_flags or []
 
@@ -80,19 +83,20 @@ try:
             gen = int(algorithm.n_gen)
             self.history.append(GenerationRecord(generation=gen, X=X, F=F, n_pareto=n_pareto))
 
-            if self._user_callback is not None:
-                try:
-                    n_evals = int(algorithm.evaluator.n_eval)
-                except Exception:
-                    n_evals = gen * len(X)
-                self._user_callback({
-                    "generation": gen,
-                    "n_evals": n_evals,
-                    "n_pareto": n_pareto,
-                    "pareto_F": F[pareto_mask],
-                    "objective_names": self._objective_names,
-                    "minimize_flags": self._minimize_flags,
-                })
+            try:
+                n_evals = int(algorithm.evaluator.n_eval)
+            except Exception:
+                n_evals = gen * len(X)
+            self._progress_callback({
+                "generation": gen,
+                "n_evals": n_evals,
+                "n_pareto": n_pareto,
+                "pareto_F": F[pareto_mask],
+                "objective_names": self._objective_names,
+                "minimize_flags": self._minimize_flags,
+                "completed": gen,
+                "total": self._n_gen,
+            })
 
     class NSGAIISolver(ISolver):
         """Multi-objective NSGA-II calibration solver.
@@ -108,7 +112,7 @@ try:
         :type n_gen: int
         :param seed: Random seed for reproducibility (``None`` for random).
         :type seed: int or None
-        :param verbose: Print pymoo progress output.
+        :param verbose: Print standard solver progress.
         :type verbose: bool
         :param n_jobs: Parallel workers via ``ProcessPoolExecutor``
             (``1`` = sequential).
@@ -122,7 +126,7 @@ try:
             pop_size: int = 100,
             n_gen: int = 200,
             seed: int | None = 42,
-            verbose: bool = False,
+            verbose: bool = True,
             n_jobs: int = 1,
             callback=None,
         ) -> None:
@@ -164,8 +168,10 @@ try:
                 except Exception:
                     pass  # fall back to sequential
 
+            progress = self._progress_callback(callback, verbose)
             callback = _GenerationCallback(
-                user_callback=callback,
+                progress_callback=progress,
+                n_gen=n_gen,
                 objective_names=problem.objective_names,
                 minimize_flags=problem.minimize_flags,
             )
@@ -182,7 +188,7 @@ try:
                 ("n_gen", n_gen),
                 callback=callback,
                 seed=seed,
-                verbose=verbose,
+                verbose=False,
             )
             n_params = worker_problem.n_params
             n_obj = worker_problem.n_objectives

@@ -603,6 +603,16 @@ class TestPlotCalibrationDashboard:
         fig = plot_calibration_dashboard(calib_result, output_path=None)
         assert isinstance(fig, go.Figure)
 
+    def test_single_objective_result(self, tmp_path):
+        from sparsehydro.visualization import plot_calibration_dashboard
+
+        out = tmp_path / "single_objective_dashboard.html"
+        fig = plot_calibration_dashboard(
+            _make_calibration_result(n_obj=1), output_path=str(out)
+        )
+        assert isinstance(fig, go.Figure)
+        assert "Pareto Front Evolution" not in out.read_text(encoding="utf-8")
+
 
 # ---------------------------------------------------------------------------
 # VisualizationModel (IModel lifecycle)

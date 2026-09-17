@@ -61,6 +61,8 @@ try:
             to history every *record_frequency* algorithm iterations.  Set to a
             larger value to reduce memory usage on long runs.
         :type record_frequency: int
+        :param verbose: Print one progress-table row per algorithm iteration.
+        :type verbose: bool
         :param algorithm_kwargs: All remaining keyword arguments are forwarded
             verbatim to ``algorithm_class(problem, **algorithm_kwargs)``.
 
@@ -96,6 +98,7 @@ try:
             seed: int | None = 42,
             record_frequency: int = 1,
             callback=None,
+            verbose: bool = True,
             **algorithm_kwargs,
         ) -> None:
             self.algorithm_class = algorithm_class
@@ -103,6 +106,7 @@ try:
             self.seed = seed
             self.record_frequency = record_frequency
             self.callback = callback
+            self.verbose = verbose
             self.algorithm_kwargs = algorithm_kwargs
 
         def solve(self, problem: "CalibrationProblem", **kwargs) -> CalibrationResult:
@@ -111,8 +115,9 @@ try:
             :param problem: Calibration problem wrapping model + data + objectives.
             :type problem: CalibrationProblem
             :param kwargs: Per-call overrides: ``n_evaluations``, ``seed``,
-                ``record_frequency``, ``callback``.  Additional keys are merged into
-                ``algorithm_kwargs`` and forwarded to the algorithm constructor.
+                ``record_frequency``, ``callback``, ``verbose``.  Additional keys
+                are merged into ``algorithm_kwargs`` and forwarded to the algorithm
+                constructor.
             :returns: Result with per-iteration history and final Pareto front.
             :rtype: CalibrationResult
             """
@@ -120,6 +125,7 @@ try:
             seed             = kwargs.pop("seed",             self.seed)
             record_frequency = kwargs.pop("record_frequency", self.record_frequency)
             user_callback    = kwargs.pop("callback",         self.callback)
+            verbose          = kwargs.pop("verbose",          self.verbose)
             algorithm_kwargs = {**self.algorithm_kwargs, **kwargs}
 
             if seed is not None:
@@ -149,6 +155,7 @@ try:
 
             history: list[GenerationRecord] = []
             iteration = 0
+            progress = self._progress_callback(user_callback, verbose)
 
             # Use step() rather than initialize()/iterate() directly so that
             # algorithm.result is updated after each step (it is only written
@@ -157,17 +164,29 @@ try:
                 algorithm.step()
                 iteration += 1
 
+                current = algorithm.result
+                n_pareto = 0
+                pareto_F = np.empty((0, n_obj), dtype=float)
+                if current:
+                    X = np.array([list(sol.variables) for sol in current], dtype=float)
+                    F = np.array([list(sol.objectives) for sol in current], dtype=float)
+                    pareto_mask = _identify_pareto(F)
+                    n_pareto = int(np.sum(pareto_mask))
+                    pareto_F = F[pareto_mask]
+
+                progress({
+                    "generation": iteration,
+                    "n_evals": int(algorithm.nfe),
+                    "n_pareto": n_pareto,
+                    "pareto_F": pareto_F,
+                    "objective_names": problem.objective_names,
+                    "minimize_flags": problem.minimize_flags,
+                    "completed": int(algorithm.nfe),
+                    "total": n_evaluations,
+                })
+
                 if iteration % record_frequency == 0:
-                    current = algorithm.result
                     if current:
-                        X = np.array(
-                            [list(sol.variables) for sol in current], dtype=float
-                        )
-                        F = np.array(
-                            [list(sol.objectives) for sol in current], dtype=float
-                        )
-                        pareto_mask = _identify_pareto(F)
-                        n_pareto = int(np.sum(pareto_mask))
                         history.append(
                             GenerationRecord(
                                 generation=iteration,
@@ -176,15 +195,6 @@ try:
                                 n_pareto=n_pareto,
                             )
                         )
-                        if user_callback is not None:
-                            user_callback({
-                                "generation": iteration,
-                                "n_evals": int(algorithm.nfe),
-                                "n_pareto": n_pareto,
-                                "pareto_F": F[pareto_mask],
-                                "objective_names": problem.objective_names,
-                                "minimize_flags": problem.minimize_flags,
-                            })
 
             # Final Pareto front --------------------------------------------------
             final = algorithm.result
@@ -240,6 +250,7 @@ try:
             seed: int | None = 42,
             record_frequency: int = 1,
             callback=None,
+            verbose: bool = True,
             **algorithm_kwargs,
         ) -> None:
             self.swarm_size = swarm_size
@@ -249,6 +260,7 @@ try:
             self.seed = seed
             self.record_frequency = record_frequency
             self.callback = callback
+            self.verbose = verbose
             self.algorithm_kwargs = algorithm_kwargs
 
         def solve(self, problem: "CalibrationProblem", **kwargs) -> "CalibrationResult":
@@ -269,6 +281,7 @@ try:
             seed             = kwargs.pop("seed",             self.seed)
             record_frequency = kwargs.pop("record_frequency", self.record_frequency)
             callback         = kwargs.pop("callback",         self.callback)
+            verbose          = kwargs.pop("verbose",          self.verbose)
 
             if epsilons is not None and len(epsilons) != problem.n_objectives:
                 raise ValueError(
@@ -287,6 +300,7 @@ try:
                 seed=seed,
                 record_frequency=record_frequency,
                 callback=callback,
+                verbose=verbose,
                 **extra,
                 **{**self.algorithm_kwargs, **kwargs},
             ).solve(problem)

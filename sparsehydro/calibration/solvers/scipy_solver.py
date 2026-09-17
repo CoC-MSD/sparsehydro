@@ -46,8 +46,10 @@ try:
         :type maxiter: int
         :param seed: Random seed (used by ``differential_evolution``).
         :type seed: int or None
-        :param verbose: Print solver progress.
+        :param verbose: Print standard solver progress.
         :type verbose: bool
+        :param callback: Optional progress callback invoked once per iteration.
+        :type callback: Callable or None
         :param kwargs: Additional keyword arguments forwarded to the underlying
             SciPy function.
         :type kwargs: Any
@@ -59,7 +61,8 @@ try:
             objective_index: int = 0,
             maxiter: int = 1000,
             seed: int | None = 42,
-            verbose: bool = False,
+            verbose: bool = True,
+            callback=None,
             **kwargs,
         ) -> None:
             self.method = method
@@ -67,6 +70,7 @@ try:
             self.maxiter = maxiter
             self.seed = seed
             self.verbose = verbose
+            self.callback = callback
             self._kwargs = kwargs
 
         def solve(self, problem: "CalibrationProblem", **kwargs) -> CalibrationResult:
@@ -79,7 +83,7 @@ try:
             :param problem: Calibration problem wrapping model + data + objectives.
             :type problem: CalibrationProblem
             :param kwargs: Per-call overrides: ``method``, ``objective_index``,
-                ``maxiter``, ``seed``, ``verbose``.
+                ``maxiter``, ``seed``, ``verbose``, ``callback``.
             :returns: Result with the single best solution.
             :rtype: CalibrationResult
             """
@@ -88,33 +92,39 @@ try:
             maxiter         = kwargs.get("maxiter",         self.maxiter)
             seed            = kwargs.get("seed",            self.seed)
             verbose         = kwargs.get("verbose",         self.verbose)
+            callback        = kwargs.get("callback",        self.callback)
 
             worker = problem.make_copy()
             xl, xu = problem.bounds
             history: list[GenerationRecord] = []
+            iteration = 0
+            n_evals = 0
+            progress = self._progress_callback(callback, verbose)
 
             def scalar_fn(x: np.ndarray) -> float:
+                nonlocal n_evals
+                n_evals += 1
                 return float(worker.evaluate(x)[obj_idx])
+
+            def _callback(xk, *args):
+                nonlocal iteration
+                iteration += 1
+                x = np.asarray(getattr(xk, "x", xk), dtype=float)
+                F = worker.evaluate(x).reshape(1, -1)
+                history.append(GenerationRecord(iteration, x.reshape(1, -1), F, 1))
+                progress({
+                    "generation": iteration,
+                    "n_evals": n_evals,
+                    "n_pareto": 1,
+                    "pareto_F": F,
+                    "objective_names": problem.objective_names,
+                    "minimize_flags": problem.minimize_flags,
+                    "completed": iteration,
+                    "total": maxiter,
+                })
 
             if method == "differential_evolution":
                 bounds = list(zip(xl.tolist(), xu.tolist()))
-                iteration = [0]
-
-                def _callback(xk, convergence):
-                    iteration[0] += 1
-                    val = scalar_fn(xk)
-                    if verbose:
-                        print(f"Iteration {iteration[0]}: f={val:.6g}")
-                    F_arr = np.array([[val]])
-                    history.append(
-                        GenerationRecord(
-                            generation=iteration[0],
-                            X=xk.reshape(1, -1),
-                            F=F_arr,
-                            n_pareto=1,
-                        )
-                    )
-
                 res = differential_evolution(
                     scalar_fn,
                     bounds=bounds,
@@ -134,7 +144,8 @@ try:
                     x0,
                     method=method,
                     bounds=Bounds(lb=xl, ub=xu),
-                    options={"maxiter": maxiter, "disp": verbose},
+                    callback=_callback,
+                    options={"maxiter": maxiter},
                     **self._kwargs,
                 )
                 best_x = res.x

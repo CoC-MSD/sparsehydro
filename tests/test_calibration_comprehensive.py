@@ -17,6 +17,8 @@ Extends test_calibration.py to cover:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 
 import numpy as np
@@ -571,6 +573,35 @@ class TestPlatypusSolverCore(unittest.TestCase):
                     seed=42, record_frequency=5).solve(self.problem)
         self.assertGreater(len(r1.history), len(r5.history))
 
+    def test_progress_prints_each_iteration_by_default(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = self._solve(self.platypus.NSGAII, n_evals=60, population_size=20)
+        lines = output.getvalue().splitlines()
+        self.assertIn("n_eval", lines[0])
+        self.assertIn("progress", lines[0])
+        self.assertIn("eta", lines[0])
+        self.assertEqual(len(lines) - 2, len(result.history))
+
+    def test_verbose_false_suppresses_progress(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self._solve(
+                self.platypus.NSGAII, n_evals=60, population_size=20, verbose=False
+            )
+        self.assertEqual(output.getvalue(), "")
+
+    def test_callback_receives_standard_progress_fields(self):
+        events = []
+        self._solve(
+            self.platypus.NSGAII, n_evals=60, population_size=20,
+            callback=events.append, verbose=False,
+        )
+        self.assertTrue(events)
+        for key in ("generation", "n_evals", "completed", "total", "progress",
+                    "elapsed_seconds", "eta_seconds"):
+            self.assertIn(key, events[0])
+
     def test_seed_reproducibility(self):
         r1 = self._solve(self.platypus.NSGAII, population_size=20)
         r2 = self._solve(self.platypus.NSGAII, population_size=20)
@@ -747,6 +778,16 @@ class TestNSGAIISolverAdditional(unittest.TestCase):
         for col in ("generation", "slope", "intercept", "mse", "nash_sutcliffe"):
             self.assertIn(col, df.columns)
 
+    def test_callback_receives_standard_progress_fields(self):
+        events = []
+        self.Solver(
+            pop_size=10, n_gen=2, seed=0, callback=events.append, verbose=False
+        ).solve(self.problem)
+        self.assertEqual(len(events), 2)
+        for key in ("generation", "n_evals", "completed", "total", "progress",
+                    "elapsed_seconds", "eta_seconds"):
+            self.assertIn(key, events[0])
+
 
 # ===========================================================================
 # X. ScipySolver additional cases
@@ -769,11 +810,22 @@ class TestScipySolverAdditional(unittest.TestCase):
         self.assertIsInstance(result, CalibrationResult)
         self.assertLess(result.pareto_F[0, 1], 0.0)
 
-    def test_local_method_history_is_empty(self):
+    def test_local_method_uses_standard_iteration_history(self):
         result = self.Solver(method="L-BFGS-B", objective_index=0, maxiter=50).solve(
             self.problem
         )
-        self.assertEqual(len(result.history), 0)
+        self.assertGreater(len(result.history), 0)
+
+    def test_callback_receives_standard_progress_fields(self):
+        events = []
+        self.Solver(
+            method="differential_evolution", maxiter=2, seed=0,
+            callback=events.append, verbose=False,
+        ).solve(self.problem)
+        self.assertTrue(events)
+        for key in ("generation", "n_evals", "completed", "total", "progress",
+                    "elapsed_seconds", "eta_seconds"):
+            self.assertIn(key, events[0])
 
     def test_de_history_nonempty(self):
         result = self.Solver(

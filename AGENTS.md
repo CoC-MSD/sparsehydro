@@ -6,3 +6,7 @@ Rule #2: Handle edge cases elegantly. Avoid hardcoding whenever possible And tuc
 Rule #3: Elegant! Code style should be beautiful and pythonic, and above all, readable! the fewest lines of code, and fewest levels of complexity helps out here. clean architecture, clean style.
 
 when making changes, make the edits minimal and surgical!
+
+reuse whatever primitives we have inside this repo where possible. Don't reinvent the wheel on anything. heavy on inheritance
+
+philosophy: hydrologic methods and optimization algs are two fungible things, can be swapped out and experience/api is as identical as possible. if u implement something for one method or optimization alg, needs to be a standardized primitive that can be reused for all (where possible).

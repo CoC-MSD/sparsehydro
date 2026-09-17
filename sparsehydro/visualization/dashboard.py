@@ -51,7 +51,8 @@ try:
 
         1. Time series — if *timeseries_df* is supplied.
         2. Objective convergence — always shown.
-        3. Pareto front evolution (animated) — requires ≥ 1 history record.
+        3. Pareto front evolution (animated) — requires ≥ 1 history record and
+           at least two objectives.
         4. Parameter distributions — always shown.
         5. Parallel coordinates — always shown.
 
@@ -123,7 +124,7 @@ try:
         panels.append(("Objective Convergence", conv_fig))
 
         # Panel 3 — animated Pareto evolution
-        if result.history:
+        if result.history and len(result.objective_names) >= 2:
             pareto_fig = plot_pareto_evolution(result, title="Pareto Front Evolution")
             panels.append(("Pareto Front Evolution", pareto_fig))
 
