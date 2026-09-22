@@ -67,6 +67,7 @@ try:
             self._n_gen = n_gen
             self._objective_names = objective_names or []
             self._minimize_flags = minimize_flags or []
+            self.n_evaluations = 0
 
         def notify(self, algorithm) -> None:  # type: ignore[override]
             pop = algorithm.pop
@@ -87,6 +88,7 @@ try:
                 n_evals = int(algorithm.evaluator.n_eval)
             except Exception:
                 n_evals = gen * len(X)
+            self.n_evaluations = n_evals
             self._progress_callback({
                 "generation": gen,
                 "n_evals": n_evals,
@@ -97,6 +99,8 @@ try:
                 "completed": gen,
                 "total": self._n_gen,
             })
+            if self._progress_callback.stop_requested:
+                algorithm.termination.force_termination = True
 
     class NSGAIISolver(ISolver):
         """Multi-objective NSGA-II calibration solver.
@@ -212,6 +216,7 @@ try:
                 param_names=problem.param_names,
                 objective_names=problem.objective_names,
                 minimize_flags=problem.minimize_flags,
+                n_evaluations=callback.n_evaluations,
             )
 
 except ImportError:

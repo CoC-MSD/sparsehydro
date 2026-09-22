@@ -71,7 +71,7 @@ Public API
      - SciPy single-objective (requires scipy)
 """
 
-from .callbacks import ProgressCallback
+from .callbacks import EarlyStopping, ProgressCallback
 from .objectives import (
     IObjective,
     KGE,
@@ -117,4 +117,5 @@ __all__ = [
     "ScipySolver",
     # Callbacks
     "ProgressCallback",
+    "EarlyStopping",
 ]

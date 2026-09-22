@@ -122,6 +122,7 @@ try:
                     "completed": iteration,
                     "total": maxiter,
                 })
+                return progress.stop_requested
 
             if method == "differential_evolution":
                 bounds = list(zip(xl.tolist(), xu.tolist()))
@@ -158,6 +159,7 @@ try:
                 param_names=problem.param_names,
                 objective_names=problem.objective_names,
                 minimize_flags=problem.minimize_flags,
+                n_evaluations=n_evals,
             )
 
 except ImportError:

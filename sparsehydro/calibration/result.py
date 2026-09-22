@@ -78,6 +78,8 @@ class CalibrationResult:
     :param minimize_flags: ``True`` for minimised objectives; ``False`` for
         maximised objectives.
     :type minimize_flags: list[bool]
+    :param n_evaluations: Number of model evaluations performed, when reported.
+    :type n_evaluations: int or None
     """
 
     def __init__(
@@ -88,6 +90,7 @@ class CalibrationResult:
         param_names: list[str],
         objective_names: list[str],
         minimize_flags: list[bool],
+        n_evaluations: int | None = None,
     ) -> None:
         self.history = list(history)
         self.pareto_X = np.asarray(pareto_X, dtype=float)
@@ -95,6 +98,7 @@ class CalibrationResult:
         self.param_names = list(param_names)
         self.objective_names = list(objective_names)
         self.minimize_flags = list(minimize_flags)
+        self.n_evaluations = n_evaluations
 
     def objective_display_values(self) -> np.ndarray:
         """Return Pareto objective values in display form (un-negated).

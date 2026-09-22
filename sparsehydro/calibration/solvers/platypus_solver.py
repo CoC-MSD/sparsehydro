@@ -160,7 +160,7 @@ try:
             # Use step() rather than initialize()/iterate() directly so that
             # algorithm.result is updated after each step (it is only written
             # inside step(), not inside the lower-level methods).
-            while algorithm.nfe < n_evaluations:
+            while algorithm.nfe < n_evaluations and not progress.stop_requested:
                 algorithm.step()
                 iteration += 1
 
@@ -215,6 +215,7 @@ try:
                 param_names=problem.param_names,
                 objective_names=problem.objective_names,
                 minimize_flags=problem.minimize_flags,
+                n_evaluations=int(algorithm.nfe),
             )
 
     class ParticleSwarmSolver(ISolver):

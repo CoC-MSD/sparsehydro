@@ -39,6 +39,30 @@ import time
 import numpy as np
 
 
+class EarlyStopping:
+    """Request termination after an objective stops improving."""
+
+    def __init__(self, patience: int = 20, min_delta: float = 0.0, objective: int = 0) -> None:
+        if patience < 1:
+            raise ValueError("patience must be at least 1")
+        self.patience, self.min_delta, self.objective = patience, min_delta, objective
+        self.reset()
+
+    def reset(self) -> None:
+        self.best, self.stale, self.stop_requested = np.inf, 0, False
+
+    def __call__(self, info: dict) -> None:
+        front = np.asarray(info["pareto_F"], dtype=float)
+        if front.size == 0:
+            return
+        value = float(front[:, self.objective].min())
+        if value < self.best - self.min_delta:
+            self.best, self.stale = value, 0
+        else:
+            self.stale += 1
+            self.stop_requested = self.stale >= self.patience
+
+
 class ProgressCallback:
     """Standard progress reporter shared by every solver backend.
 
@@ -70,6 +94,13 @@ class ProgressCallback:
         self._call_count = 0
         self._started = time.perf_counter()
         self._header_printed = False
+        if hasattr(self.callback, "reset"):
+            self.callback.reset()
+
+    @property
+    def stop_requested(self) -> bool:
+        """Whether the wrapped callback requested graceful termination."""
+        return bool(getattr(self.callback, "stop_requested", False))
 
     def __call__(self, info: dict) -> None:
         """Print a progress line if the invocation count hits *frequency*.
