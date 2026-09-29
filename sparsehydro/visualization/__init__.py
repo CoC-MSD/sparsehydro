@@ -60,6 +60,7 @@ try:
     )
     from .rdii import plot_rdii_components, plot_rtk_shape
     from .dashboard import plot_calibration_dashboard
+    from .experiment_dashboard import build_dashboard
     from .unithydrograph import (
         plot_rainfall_flow_with_events,
         plot_filter_signals,
@@ -109,6 +110,9 @@ except ImportError:
 
     def plot_calibration_dashboard(*args, **kwargs):  # type: ignore[misc]
         raise ImportError("plotly is required for plot_calibration_dashboard. Install with: pip install plotly")
+
+    def build_dashboard(*args, **kwargs):  # type: ignore[misc]
+        raise ImportError("plotly is required for build_dashboard. Install with: pip install plotly")
 
     def plot_rainfall_flow_with_events(*args, **kwargs):  # type: ignore[misc]
         raise ImportError("plotly is required for plot_rainfall_flow_with_events. Install with: pip install plotly")
@@ -190,6 +194,7 @@ __all__ = [
     "plot_rdii_components",
     # Dashboard
     "plot_calibration_dashboard",
+    "build_dashboard",
     # Unit hydrograph workflow
     "plot_rainfall_flow_with_events",
     "plot_filter_signals",
