@@ -1,8 +1,9 @@
-"""Uniform 30k hydrologic-model × optimizer experiment for MU-UM-019."""
+"""Run a uniform hydrologic-model × optimizer experiment."""
 
 from __future__ import annotations
 
 import argparse
+import re
 import warnings
 from pathlib import Path
 
@@ -13,10 +14,11 @@ import plotly.graph_objects as go
 
 from sparsehydro.calibration import (
     EarlyStopping, KGE, NashSutcliffe, NSGAIISolver, ParticleSwarmSolver,
-    RMSE, ScipySolver,
+    ProgressCallback, RMSE, ScipySolver,
 )
 from sparsehydro.data.utilities import read_tsf
 from sparsehydro.experiment import Experiment, ExperimentCase
+from sparsehydro.experiment_dashboard import build_dashboard
 from sparsehydro.models import EnsembleModel, SeasonalityModel
 from sparsehydro.models.rdii import IAModel, RDIIModel, RTKTriangle
 from sparsehydro.models.unithydrograph import GammaUH, NashUH, TriangleUH
@@ -24,17 +26,74 @@ from sparsehydro.visualization import plot_timeseries
 
 MGD_TO_CFS = 1.54722865
 HERE = Path(__file__).resolve().parent
-DATA = (HERE / "../../data/MU-UM-019").resolve()
+DEFAULT_DATA = (HERE / "../../data/MU-UM-019").resolve()
+DEFAULT_FLOW = HERE / "artifacts/MU-UM-019-disaggregated.csv"
 OUTPUT = HERE / "artifacts" / "rtk_experiments"
-VALIDATION_EVENT_IDS = (49, 128)
-BUDGET = 30_000
+DEFAULT_VALIDATION_EVENT_IDS = (49, 128)
+DEFAULT_BUDGET = 30_000
 
 
-def load_data() -> pd.DataFrame:
+class ProgressPlot:
+    """Update one RMSE-versus-evaluations HTML plot during a calibration."""
+
+    def __init__(self, path: Path, early_stopping, update_every: int = 10) -> None:
+        self.path = path
+        self.early_stopping = early_stopping
+        self.update_every = update_every
+        self.reset()
+
+    def reset(self) -> None:
+        self.evaluations: list[int] = []
+        self.best_rmse: list[float] = []
+        self.calls = 0
+        if self.early_stopping is not None:
+            self.early_stopping.reset()
+
+    @property
+    def stop_requested(self) -> bool:
+        return bool(
+            self.early_stopping is not None
+            and self.early_stopping.stop_requested
+        )
+
+    def __call__(self, info: dict) -> None:
+        if self.early_stopping is not None:
+            self.early_stopping(info)
+        front = np.asarray(info["pareto_F"], dtype=float)
+        if front.size == 0:
+            return
+        self.calls += 1
+        self.evaluations.append(int(info["n_evals"]))
+        self.best_rmse.append(float(front[:, 0].min()))
+        finished = bool(info.get("progress", 0) >= 1 or self.stop_requested)
+        if self.calls != 1 and self.calls % self.update_every and not finished:
+            return
+        figure = go.Figure(go.Scatter(
+            x=self.evaluations, y=self.best_rmse, mode="lines+markers",
+            name="Best calibration RMSE",
+        ))
+        figure.update_layout(
+            title=self.path.stem.replace("_", " "),
+            xaxis_title="Model evaluations", yaxis_title="Calibration RMSE (CFS)",
+            template="plotly_white", hovermode="x unified",
+        )
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        figure.write_html(self.path, include_plotlyjs="cdn")
+        pd.DataFrame({
+            "evaluations": self.evaluations,
+            "rmse": self.best_rmse,
+        }).to_csv(self.path.with_suffix(".csv"), index=False)
+
+
+def load_data(
+    data_dir: Path,
+    flow_path: Path,
+    validation_event_ids: tuple[int, ...],
+) -> pd.DataFrame:
     flow = pd.read_csv(
-        HERE / "artifacts/MU-UM-019-disaggregated.csv", parse_dates=["datetime"]
+        flow_path, parse_dates=["datetime"]
     ).set_index("datetime")
-    rain = read_tsf(DATA / "rain_list.tsf").rename(columns={"Rain": "rainfall_in"})
+    rain = read_tsf(data_dir / "rain_list.tsf").rename(columns={"Rain": "rainfall_in"})
     df = (
         flow.join(rain, how="inner")
         .resample("15min")
@@ -45,7 +104,7 @@ def load_data() -> pd.DataFrame:
     df["rain"] = df.rainfall_in
     df["observed_cfs"] = df.stormflow.clip(lower=0) * MGD_TO_CFS
     events = pd.read_csv(
-        DATA / "lstEventsImported Events 0.dat", sep="|", header=None, engine="python"
+        data_dir / "lstEventsImported Events 0.dat", sep="|", header=None, engine="python"
     ).iloc[:, :4]
     events.columns = ["event_id", "included", "start", "end"]
     events[["start", "end"]] = events[["start", "end"]].apply(
@@ -56,7 +115,7 @@ def load_data() -> pd.DataFrame:
     df["event_id"] = 0
     for event in events.itertuples(index=False):
         df.loc[df.datetime.between(event.start, event.end), "event_id"] = int(event.event_id)
-    df["validation"] = df.event_id.isin(VALIDATION_EVENT_IDS)
+    df["validation"] = df.event_id.isin(validation_event_ids)
     df["calibration"] = df.event_id.gt(0) & ~df.validation
     return df
 
@@ -111,26 +170,37 @@ def configure(model, kind: str, prefix: str = "") -> None:
             )
 
 
-def cases(optimizers: tuple[str, ...], strict_budget: bool = False) -> list[ExperimentCase]:
-    objectives = (RMSE(), NashSutcliffe(), KGE())
+def cases(
+    optimizers: tuple[str, ...],
+    budget: int,
+    strict_budget: bool = False,
+    progress_dir: Path | None = None,
+) -> list[ExperimentCase]:
+    # All solvers optimize the same single loss. NSE and KGE are reporting metrics.
+    objectives = (RMSE(),)
     cmap = {"observed": "observed_cfs", "predicted": "rdii_cfs", "mask": "calibration"}
 
-    def solver(name: str, n_params: int):
+    def solver(name: str, hydrology: str, n_params: int):
         stop = None if strict_budget else EarlyStopping(50, 1e-4)
+        callback = stop
+        if progress_dir is not None:
+            filename = re.sub(r"[^a-z0-9]+", "_", f"{hydrology}_{name}".lower()).strip("_")
+            callback = ProgressPlot(progress_dir / f"{filename}.html", stop)
+        callback = ProgressCallback(frequency=10, verbose=True, callback=callback)
         if name == "DE":
             population = 5 * n_params
             return lambda: ScipySolver(
-                maxiter=BUDGET // population - 1, popsize=5, tol=1e-5,
-                callback=stop, polish=False, verbose=False,
+                maxiter=budget // population - 1, popsize=5, tol=1e-5,
+                callback=callback, polish=False, verbose=False,
             )
         if name == "NSGA-II":
             return lambda: NSGAIISolver(
-                pop_size=100, n_gen=BUDGET // 100, n_jobs=4,
-                callback=stop, verbose=False,
+                pop_size=100, n_gen=budget // 100, n_jobs=4,
+                callback=callback, verbose=False,
             )
         return lambda: ParticleSwarmSolver(
-            swarm_size=100, leader_size=100, n_evaluations=BUDGET,
-            callback=stop, verbose=False,
+            swarm_size=100, leader_size=100, n_evaluations=budget,
+            callback=callback, verbose=False,
         )
 
     models = [(name, lambda h=name: make_model(h), 12, cmap)
@@ -143,14 +213,19 @@ def cases(optimizers: tuple[str, ...], strict_budget: bool = False) -> list[Expe
     for optimizer in optimizers:
         for hydrology, model, n_params, column_map in models:
             out.append(ExperimentCase(
-                f"{hydrology} / {optimizer} / {BUDGET}", model,
-                solver(optimizer, n_params), objectives, column_map, "rmse",
-                {"hydrology": hydrology, "optimizer": optimizer, "budget": BUDGET},
+                f"{hydrology} / {optimizer} / {budget}", model,
+                solver(optimizer, hydrology, n_params), objectives, column_map, "rmse",
+                {"hydrology": hydrology, "optimizer": optimizer, "budget": budget},
             ))
     return out
 
 
-def write_outputs(df: pd.DataFrame, runs, output: Path) -> pd.DataFrame:
+def write_outputs(
+    df: pd.DataFrame,
+    runs,
+    output: Path,
+    validation_event_ids: tuple[int, ...],
+) -> pd.DataFrame:
     output.mkdir(parents=True, exist_ok=True)
     rows, parameters, measures = [], [], (RMSE(), NashSutcliffe(), KGE())
     predictions = df[["datetime", "rainfall_in", "observed_cfs", "event_id"]].copy()
@@ -165,7 +240,7 @@ def write_outputs(df: pd.DataFrame, runs, output: Path) -> pd.DataFrame:
         splits = [("calibration", df.calibration), ("validation", df.validation)]
         splits += [
             (f"validation_{event_id}", df.event_id.eq(event_id))
-            for event_id in VALIDATION_EVENT_IDS
+            for event_id in validation_event_ids
         ]
         for split, mask in splits:
             mask = mask.to_numpy()
@@ -182,7 +257,7 @@ def write_outputs(df: pd.DataFrame, runs, output: Path) -> pd.DataFrame:
     metrics.to_csv(output / "metrics.csv", index=False)
     pd.DataFrame(parameters).to_csv(output / "parameters.csv", index=False)
     predictions.to_csv(output / "predictions.csv", index=False)
-    write_plots(metrics, predictions, output)
+    write_plots(metrics, predictions, output, validation_event_ids)
     return metrics
 
 
@@ -212,20 +287,28 @@ def comparison_plot(
     return figure
 
 
-def write_plots(metrics: pd.DataFrame, predictions: pd.DataFrame, output: Path) -> None:
+def write_plots(
+    metrics: pd.DataFrame,
+    predictions: pd.DataFrame,
+    output: Path,
+    validation_event_ids: tuple[int, ...],
+) -> None:
     """Render matching calibration and validation comparisons."""
     splits = ("calibration", "validation")
+    event_label = " and ".join(map(str, validation_event_ids))
     titles = {
         "calibration": "All calibration events",
-        "validation": "Held-out events 49 and 128",
+        "validation": f"Held-out events {event_label}",
     }
     experiment_columns = metrics.experiment.drop_duplicates().tolist()
 
     for split in splits:
         title = titles[split]
         bar = px.bar(
-            metrics[metrics.split.eq(split)], x="experiment", y="nash_sutcliffe",
-            color="optimizer", hover_data=["rmse", "kge", "evaluations", "seconds"],
+            metrics[metrics.split.eq(split)], x="experiment", y="rmse",
+            color="optimizer",
+            hover_data=["nash_sutcliffe", "kge", "evaluations", "seconds"],
+            labels={"rmse": "RMSE (CFS)", "experiment": "Experiment"},
             title=f"{title}: model comparison",
         )
         bar.update_layout(xaxis_tickangle=-35, template="plotly_white")
@@ -235,7 +318,7 @@ def write_plots(metrics: pd.DataFrame, predictions: pd.DataFrame, output: Path) 
             hydro = comparison_plot(predictions, experiment_columns, title)
             event_ids = [
                 value for value in predictions.event_id.unique()
-                if value not in (0, *VALIDATION_EVENT_IDS)
+                if value not in (0, *validation_event_ids)
             ]
             for event_id in event_ids:
                 window = predictions[predictions.event_id.eq(event_id)].datetime
@@ -249,7 +332,7 @@ def write_plots(metrics: pd.DataFrame, predictions: pd.DataFrame, output: Path) 
             )
 
     parts = []
-    for i, event_id in enumerate(VALIDATION_EVENT_IDS):
+    for i, event_id in enumerate(validation_event_ids):
         event = predictions[predictions.event_id.eq(event_id)]
         figure = comparison_plot(event, experiment_columns, f"Validation event {event_id}")
         parts.append(figure.to_html(full_html=False, include_plotlyjs="cdn" if i == 0 else False))
@@ -272,26 +355,44 @@ def write_plots(metrics: pd.DataFrame, predictions: pd.DataFrame, output: Path) 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA)
+    parser.add_argument("--flow", type=Path, default=DEFAULT_FLOW)
+    parser.add_argument("--budget", type=int, default=DEFAULT_BUDGET)
+    parser.add_argument(
+        "--validation-event-id", type=int, action="append",
+        dest="validation_event_ids",
+        help="Held-out event ID; repeat for multiple events.",
+    )
     parser.add_argument("--render-only", action="store_true")
     parser.add_argument("--strict-budget", action="store_true")
     parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
+    validation_event_ids = tuple(args.validation_event_ids or DEFAULT_VALIDATION_EVENT_IDS)
     if args.render_only:
         metrics = pd.read_csv(args.output / "metrics.csv")
         predictions = pd.read_csv(args.output / "predictions.csv", parse_dates=["datetime"])
-        write_plots(metrics, predictions, args.output)
+        write_plots(metrics, predictions, args.output, validation_event_ids)
+        build_dashboard(args.output)
         return
     if args.fresh and args.output.exists():
         for path in args.output.iterdir():
             if path.is_file():
                 path.unlink()
-    df = load_data()
+    df = load_data(args.data_dir, args.flow, validation_event_ids)
     warnings.filterwarnings("ignore", category=RuntimeWarning)
-    de_runs = Experiment(cases(("DE",), args.strict_budget)).run(df)
-    print(write_outputs(df, de_runs, args.output / "de").to_string(index=False))
-    remaining = Experiment(cases(("NSGA-II", "PSO"), args.strict_budget)).run(df)
+    progress_dir = args.output / "progress"
+    de_runs = Experiment(
+        cases(("DE",), args.budget, args.strict_budget, progress_dir)
+    ).run(df)
+    print(write_outputs(
+        df, de_runs, args.output / "de", validation_event_ids
+    ).to_string(index=False))
+    remaining = Experiment(
+        cases(("NSGA-II", "PSO"), args.budget, args.strict_budget, progress_dir)
+    ).run(df)
     runs = {**de_runs, **remaining}
-    print(write_outputs(df, runs, args.output).to_string(index=False))
+    print(write_outputs(df, runs, args.output, validation_event_ids).to_string(index=False))
+    build_dashboard(args.output)
 
 
 if __name__ == "__main__":
