@@ -40,18 +40,41 @@ import numpy as np
 
 
 class EarlyStopping:
-    """Request termination after an objective stops improving."""
+    """Request termination after an objective stops improving.
+
+    :param patience: Consecutive stale callback invocations allowed.
+    :type patience: int
+    :param min_delta: Minimum decrease required to count as improvement.
+    :type min_delta: float
+    :param objective: Zero-based Pareto objective column to monitor.
+    :type objective: int
+    :raises ValueError: If *patience* is less than one, or an objective index or
+        minimum delta is negative.
+    """
 
     def __init__(self, patience: int = 20, min_delta: float = 0.0, objective: int = 0) -> None:
+        """Initialize the stopping rule and its state."""
         if patience < 1:
             raise ValueError("patience must be at least 1")
+        if min_delta < 0:
+            raise ValueError("min_delta must be non-negative")
+        if objective < 0:
+            raise ValueError("objective must be non-negative")
         self.patience, self.min_delta, self.objective = patience, min_delta, objective
         self.reset()
 
     def reset(self) -> None:
+        """Clear the best value, stale count, and stop request."""
         self.best, self.stale, self.stop_requested = np.inf, 0, False
 
     def __call__(self, info: dict) -> None:
+        """Update stopping state from a standard solver progress event.
+
+        :param info: Progress data containing a two-dimensional ``pareto_F``.
+        :type info: dict
+        :returns: Nothing.
+        :rtype: None
+        """
         front = np.asarray(info["pareto_F"], dtype=float)
         if front.size == 0:
             return

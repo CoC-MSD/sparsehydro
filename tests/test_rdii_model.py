@@ -613,10 +613,10 @@ class TestRDIIModel(unittest.TestCase):
             self.assertIn(f"uh{i}_T", m.scalar_parameter_names)
             self.assertIn(f"uh{i}_K", m.scalar_parameter_names)
 
-    def test_default_pathways_have_distinct_T_bounds(self):
+    def test_default_pathways_use_triangle_T_bounds(self):
         m = RDIIModel()
         m.initialize()
-        expected = [(0.25, 4.0), (2.0, 24.0), (12.0, 120.0)]
+        expected = [(0.1, 240.0)] * 3
         actual = [
             (
                 m.get_scalar_parameter(f"uh{i}_T").lower_bound,

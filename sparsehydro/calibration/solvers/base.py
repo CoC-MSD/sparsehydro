@@ -44,7 +44,15 @@ class ISolver(ABC):
 
     @staticmethod
     def _progress_callback(callback=None, verbose: bool = True) -> ProgressCallback:
-        """Compose standard reporting with an optional user callback."""
+        """Compose standard reporting with an optional user callback.
+
+        :param callback: User callback or an existing progress callback.
+        :type callback: Callable or ProgressCallback or None
+        :param verbose: Whether the standard callback prints progress.
+        :type verbose: bool
+        :returns: Reset existing callback or a new standard wrapper.
+        :rtype: ProgressCallback
+        """
         if isinstance(callback, ProgressCallback):
             callback.reset()
             return callback

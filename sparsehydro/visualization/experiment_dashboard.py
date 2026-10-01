@@ -17,6 +17,14 @@ DASHES = ("solid", "dash", "dot", "dashdot", "longdash", "longdashdot")
 
 
 def _progress_series(path: Path) -> tuple[list[float], list[float]]:
+    """Read evaluation and RMSE series from a progress artifact.
+
+    :param path: Progress HTML path, optionally accompanied by a CSV peer.
+    :type path: pathlib.Path
+    :returns: Evaluation counts and corresponding RMSE values.
+    :rtype: tuple[list[float], list[float]]
+    :raises ValueError: If neither CSV nor HTML contains readable progress data.
+    """
     csv_path = path.with_suffix(".csv")
     if csv_path.exists():
         frame = pd.read_csv(csv_path)
@@ -29,10 +37,26 @@ def _progress_series(path: Path) -> tuple[list[float], list[float]]:
 
 
 def _slug(hydrology: str, optimizer: str) -> str:
+    """Return the progress-artifact slug for a model and optimizer.
+
+    :param hydrology: Hydrologic model name.
+    :type hydrology: str
+    :param optimizer: Optimizer name.
+    :type optimizer: str
+    :returns: Lowercase underscore-separated artifact stem.
+    :rtype: str
+    """
     return re.sub(r"[^a-z0-9]+", "_", f"{hydrology}_{optimizer}".lower()).strip("_")
 
 
 def _validation_events(metrics: pd.DataFrame) -> list[str]:
+    """Extract held-out event identifiers from metric split names.
+
+    :param metrics: Experiment metric records containing a ``split`` column.
+    :type metrics: pandas.DataFrame
+    :returns: Event identifiers in first-occurrence order.
+    :rtype: list[str]
+    """
     prefix = "validation_"
     return [
         str(split)[len(prefix):]
@@ -42,10 +66,26 @@ def _validation_events(metrics: pd.DataFrame) -> list[str]:
 
 
 def _event_label(event_ids: list[str]) -> str:
+    """Format validation event identifiers for dashboard prose.
+
+    :param event_ids: Held-out event identifiers.
+    :type event_ids: list[str]
+    :returns: Joined identifiers or a generic fallback label.
+    :rtype: str
+    """
     return " + ".join(event_ids) if event_ids else "held-out events"
 
 
 def _progress_plot(metrics: pd.DataFrame, progress_dir: Path) -> go.Figure:
+    """Build the combined calibration-convergence figure.
+
+    :param metrics: Experiment metrics with model and optimizer columns.
+    :type metrics: pandas.DataFrame
+    :param progress_dir: Directory containing per-case progress artifacts.
+    :type progress_dir: pathlib.Path
+    :returns: Plotly convergence figure.
+    :rtype: plotly.graph_objects.Figure
+    """
     figure = go.Figure()
     cases = metrics[metrics.split.eq("calibration")].drop_duplicates("experiment")
     hydrologies = cases.hydrology.drop_duplicates().tolist()
@@ -83,6 +123,13 @@ def _progress_plot(metrics: pd.DataFrame, progress_dir: Path) -> go.Figure:
 
 
 def _rmse_plot(metrics: pd.DataFrame) -> go.Figure:
+    """Build paired calibration and validation RMSE bar charts.
+
+    :param metrics: Experiment metrics containing RMSE and run metadata.
+    :type metrics: pandas.DataFrame
+    :returns: Plotly comparison figure.
+    :rtype: plotly.graph_objects.Figure
+    """
     event_label = _event_label(_validation_events(metrics))
     optimizers = metrics.optimizer.drop_duplicates().tolist()
     optimizer_colors = {
@@ -125,6 +172,15 @@ def _rmse_plot(metrics: pd.DataFrame) -> go.Figure:
 
 
 def _plot_html(figure: go.Figure, include_js: bool = False) -> str:
+    """Apply dashboard styling and serialize a Plotly figure.
+
+    :param figure: Figure to style and serialize.
+    :type figure: plotly.graph_objects.Figure
+    :param include_js: Whether to load Plotly from its CDN in this fragment.
+    :type include_js: bool
+    :returns: Embeddable HTML fragment.
+    :rtype: str
+    """
     figure.update_layout(
         paper_bgcolor="#ffffff", plot_bgcolor="#f8fafc",
         font={"family": "Roboto, Arial, sans-serif", "color": "#24313f", "size": 13},
@@ -141,6 +197,13 @@ def _plot_html(figure: go.Figure, include_js: bool = False) -> str:
 
 
 def _metrics_table(metrics: pd.DataFrame) -> str:
+    """Render calibration and validation metrics as an HTML table.
+
+    :param metrics: Experiment metrics for both aggregate splits.
+    :type metrics: pandas.DataFrame
+    :returns: HTML table ordered by validation RMSE.
+    :rtype: str
+    """
     cal = metrics[metrics.split.eq("calibration")][[
         "experiment", "hydrology", "optimizer", "rmse", "nash_sutcliffe",
         "kge", "evaluations", "seconds",
@@ -173,6 +236,13 @@ def _metrics_table(metrics: pd.DataFrame) -> str:
 
 
 def _msdgc_table(path: Path) -> str:
+    """Render optional MSDGC agreement metrics as an HTML table.
+
+    :param path: MSDGC agreement-summary CSV path.
+    :type path: pathlib.Path
+    :returns: HTML table or a missing-artifact message.
+    :rtype: str
+    """
     if not path.exists():
         return '<p class="muted">MSDGC event metrics were not generated.</p>'
     frame = pd.read_csv(path)
@@ -193,7 +263,17 @@ def _msdgc_table(path: Path) -> str:
 
 
 def build_dashboard(output: Path) -> Path:
-    """Create ``dashboard.html`` from the experiment artifacts in *output*."""
+    """Create an HTML dashboard from standardized experiment artifacts.
+
+    The directory must contain ``metrics.csv`` and the comparison/progress
+    artifacts produced by the experiment workflow. MSDGC artifacts are optional.
+
+    :param output: Experiment artifact directory and dashboard destination.
+    :type output: pathlib.Path
+    :returns: Path to the generated ``dashboard.html``.
+    :rtype: pathlib.Path
+    :raises FileNotFoundError: If the required metrics file is absent.
+    """
     output = Path(output)
     metrics = pd.read_csv(output / "metrics.csv")
     calibration = metrics[metrics.split.eq("calibration")]

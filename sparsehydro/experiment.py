@@ -116,6 +116,12 @@ class Experiment:
     """
 
     def __init__(self, cases: Iterable[ExperimentCase]) -> None:
+        """Initialize an experiment from uniquely named cases.
+
+        :param cases: Independently runnable experiment configurations.
+        :type cases: Iterable[ExperimentCase]
+        :raises ValueError: If no cases are supplied or names are duplicated.
+        """
         self.cases = list(cases)
         if not self.cases:
             raise ValueError("Experiment requires at least one case")

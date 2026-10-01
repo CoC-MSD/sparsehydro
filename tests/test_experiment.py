@@ -45,3 +45,9 @@ def test_early_stopping_tracks_stale_fronts():
     for value in (3.0, 2.95, 2.94):
         stop({"pareto_F": np.array([[value]])})
     assert stop.stop_requested
+
+
+@pytest.mark.parametrize("kwargs", [{"patience": 0}, {"min_delta": -1}, {"objective": -1}])
+def test_early_stopping_rejects_invalid_settings(kwargs):
+    with pytest.raises(ValueError):
+        EarlyStopping(**kwargs)

@@ -17,7 +17,7 @@ Public API
 | :func:`plot_parallel_coordinates`        | Parallel-axis trade-off explorer                     |
 | :func:`plot_objective_convergence`       | Best-value line + percentile band per generation     |
 | :func:`plot_parameter_distributions`     | Violin grid of Pareto parameter spread               |
-| :func:`plot_sensitivity_heatmap`         | Parameter–objective Pearson correlation heatmap      |
+| :func:`plot_sensitivity_heatmap`         | Parameter-objective correlation heatmap              |
 | :func:`plot_pareto_scatter_matrix`       | SPLOM of all objectives                              |
 | :func:`plot_splom`                       | SPLOM of all solutions with non-dominated highlighted|
 +------------------------------------------+------------------------------------------------------+
@@ -25,6 +25,7 @@ Public API
 | :func:`plot_rdii_components`             | Stacked per-triangle RDII contributions              |
 +------------------------------------------+------------------------------------------------------+
 | :func:`plot_calibration_dashboard`       | Multi-panel offline HTML dashboard                   |
+| :func:`build_dashboard`                  | Dashboard from standardized experiment artifacts     |
 +------------------------------------------+------------------------------------------------------+
 
 All functions require the optional ``plotly`` dependency::
@@ -112,6 +113,7 @@ except ImportError:
         raise ImportError("plotly is required for plot_calibration_dashboard. Install with: pip install plotly")
 
     def build_dashboard(*args, **kwargs):  # type: ignore[misc]
+        """Raise the optional-dependency error for experiment dashboards."""
         raise ImportError("plotly is required for build_dashboard. Install with: pip install plotly")
 
     def plot_rainfall_flow_with_events(*args, **kwargs):  # type: ignore[misc]

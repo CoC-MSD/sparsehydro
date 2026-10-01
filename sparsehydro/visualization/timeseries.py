@@ -38,6 +38,16 @@ try:
         multi-year record is fully zoomed out.  Summing consecutive depths into
         at most ``max_bars`` preserves total rainfall and makes wet periods
         visible.  Short series retain their native resolution.
+
+        :param datetime: Datetime-like values aligned with *rainfall*.
+        :type datetime: array-like
+        :param rainfall: Rainfall depths to aggregate by summation.
+        :type rainfall: array-like
+        :param max_bars: Maximum number of displayed bars.
+        :type max_bars: int
+        :returns: Display timestamps and rainfall depths.
+        :rtype: tuple[numpy.ndarray, numpy.ndarray]
+        :raises ValueError: If datetime and rainfall lengths differ.
         """
         t = np.asarray(datetime)
         rain = np.asarray(rainfall, dtype=float)

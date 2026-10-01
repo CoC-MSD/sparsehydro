@@ -69,6 +69,19 @@ Public API
      - Any Platypus algorithm (requires platypus-opt)
    * - :class:`ScipySolver`
      - SciPy single-objective (requires scipy)
+
+**Callbacks**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Name
+     - Description
+   * - :class:`ProgressCallback`
+     - Standard progress, timing, and ETA reporting
+   * - :class:`EarlyStopping`
+     - Graceful termination after an objective stops improving
 """
 
 from .callbacks import EarlyStopping, ProgressCallback

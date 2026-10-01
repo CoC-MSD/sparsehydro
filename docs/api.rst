@@ -155,6 +155,13 @@ Calibration Dashboard
    :members:
    :show-inheritance:
 
+Experiment Dashboard
+~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: sparsehydro.visualization.experiment_dashboard
+   :members:
+   :show-inheritance:
+
 Unit Hydrograph Plots
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -653,3 +660,14 @@ Requires ``platypus-opt``:
 See :ref:`Platypus Solver` above — ``ParticleSwarmSolver`` is exported from
 :mod:`sparsehydro.calibration.solvers.platypus_solver` and from the
 top-level :mod:`sparsehydro.calibration` namespace.
+
+Experiments
+-----------
+
+The experiment API applies interchangeable model and solver factories to shared
+data, retains each calibrated model and prediction, and scores consistent data
+splits without coupling the workflow to one hydrologic method.
+
+.. automodule:: sparsehydro.experiment
+   :members:
+   :show-inheritance:
