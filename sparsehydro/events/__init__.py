@@ -9,6 +9,7 @@ Public API
 - :func:`detect_events` — automatic event detection from rain/stormflow data
 - :func:`events_to_dataframe` — convert a list of EventRecord to a DataFrame
 - :func:`load_events_from_csv` — load pre-defined events from a CSV file
+- :func:`group_storm_events` — keep related events together in a fixed holdout
 
 Quick start::
 
@@ -29,6 +30,7 @@ import pandas as pd
 from scipy.signal import find_peaks, savgol_filter
 
 from ..filters import FilterResult, apply_savgol_filter, compute_thresholds
+from .splitting import group_storm_events
 
 
 @dataclass

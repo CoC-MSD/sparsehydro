@@ -1,0 +1,81 @@
+# LSTM hydrologic model
+
+`LSTMModel` is a causal rainfall-to-flow neural model registered as `lstm`.
+It implements the same `IModel` lifecycle as RTK and inherits `ITorchModel`.
+One unidirectional `torch.nn.LSTM` layer feeds a linear head and softplus,
+which produces nonnegative flow. There is no observed-flow input, future
+forcing input, bidirectional recurrence or teacher forcing.
+
+```python
+import torch
+from sparsehydro.models import LSTMModel
+from sparsehydro.calibration import AdamSolver, RMSE
+from sparsehydro.experiment import Experiment, ExperimentCase, score_runs
+
+case = ExperimentCase(
+    "LSTM",
+    model=lambda: LSTMModel(hidden_size=24, device="cuda", seed=42),
+    solver=lambda: AdamSolver(starts=1, steps=400, lr=0.003,
+                              selection_mask="validation", record_frequency=1),
+    objectives=(RMSE(),),
+    column_map={"observed": "stormflow_cfs", "predicted": "rdii_cfs", "mask": "fit"},
+)
+runs = Experiment([case]).run(training_and_validation_data)
+```
+
+Prepare chronological, regularly spaced data containing `datetime` and
+`rainfall_in`. Default scaling divides rainfall by 0.1 and multiplies the
+softplus output by 10; neither constant is estimated from validation/test.
+Other causal forcing columns can be supplied through `features`. Keep input
+units and scaling consistent. The default output is CFS when calibrated to
+`stormflow_cfs`; the network itself does not enforce physical units or mass
+balance. `output_column` and scaling can be configured for another target.
+
+The standard parameter registry contains one vector, `weights`, with every
+neural weight bounded to [-5, 5]. At hidden size 24 and one input, there are
+2,617 adjustable values. Bounds are a proof-of-concept constraint, not a
+universal neural-network requirement. Initialization is seeded; the input
+forget-gate bias starts at 3 and the output bias at -2.
+
+`forward(x, names)` accepts the complete, ordered flattened vector names
+(`weights[0]`, ...), returning `[candidate, time]`. Functional calls let
+gradients reach supplied weights without mutating registry values. Each
+candidate is evaluated sequentially using PyTorch's recurrent kernels; this
+does not provide Torch RTK's parallel population implementation. Use one
+start per seeded LSTM run. CUDA graph capture is not used in the comparison.
+
+`AdamSolver` is shared with Torch RTK: bounded coordinates, objective masks,
+validation selection, callbacks and `CalibrationResult` all remain the same.
+An update consumes the full prepared sequence, so in this implementation one
+update is one full-batch epoch. There is no minibatch or truncated backprop.
+Validation points are excluded from the gradient loss. The callback exposes
+`training_score`, `validation_score`, best `selection_score` and
+`evaluated_updates`; epoch zero is the initial weights. A final callback
+scores the weights after the last update. Standard early stopping remains
+available through callbacks. Without a selection mask, `validation_score`
+is `None`; a training score is never presented as held-out validation.
+
+The registry is the calibrated parameter source: persist its vector values
+and model configuration (the comparison saves checkpoint JSON), rather than
+assuming the template modules' `state_dict()` contains functional trial
+weights. Apply calibrated values with `apply_flat_parameter()` as the
+experiment framework does.
+
+Each prediction starts with zero hidden/cell state and processes all supplied
+forcing causally. To score a later period while retaining antecedent state,
+prepare the full rainfall history and mask the scoring interval. Predictions
+for earlier timestamps cannot depend on later forcing. `finalize()` releases
+prepared forcing. Model validation checks parameter bounds; statistical
+validation is the separate held-out observation mask.
+
+An LSTM learns gated storage and release behavior instead of explicit RTK
+pathways. It can represent different nonlinear responses, but more learned
+weights do not guarantee better future-event predictions. See the
+[fixed event holdout](../../torch_experiments/experiments/event_validation/README.md) for the current
+109-calibration/27-validation-event protocol. The earlier
+[chronological comparison](../../torch_experiments/experiments/lstm_comparison/README.md) and
+[notebook](../sparsehydro/notebooks/Hydrologic_Model_Comparison.ipynb) are retained
+as historical results.
+
+Implementation references: [PyTorch LSTM](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html)
+and [functional_call](https://docs.pytorch.org/docs/stable/generated/torch.func.functional_call.html).

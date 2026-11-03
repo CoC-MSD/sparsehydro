@@ -6,6 +6,7 @@ Classes
 - :class:`~sparsehydro.models.rdii.RTKTriangle` — single triangular RTK unit hydrograph
 - :class:`~sparsehydro.models.rdii.RTKEnsembleModel` — additive ensemble of RDIIModels
 - :class:`~sparsehydro.models.rdii.RDIIModel` — IA model + N configurable UH components
+- :class:`~sparsehydro.models.rdii.TorchRTKModel` — differentiable, batched RTK model
 
 Helpers
 -------
@@ -25,3 +26,12 @@ __all__ = [
     "default_rtk_params",
     "RDIIModel",
 ]
+
+
+try:
+    from .torch_rtk import TorchRTKModel
+except ModuleNotFoundError as exc:
+    if exc.name != "torch":
+        raise
+else:
+    __all__.append("TorchRTKModel")

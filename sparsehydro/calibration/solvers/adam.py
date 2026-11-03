@@ -1,0 +1,187 @@
+"""Bounded multi-start Adam for models exposing batched tensor forward passes."""
+
+import numpy as np
+import torch
+
+from .base import ISolver
+from ..result import CalibrationResult, GenerationRecord
+
+
+class AdamSolver(ISolver):
+    """Optimize independent starts together with RMSE, WeightedRMSE or MSE.
+
+    Models implement forward(physical_parameters, names) -> [trial, time].
+    Bounds use sigmoid coordinates (logarithmic for positive ranges spanning
+    over two orders of magnitude); standard constraint penalties are retained.
+    ``initial_spread`` perturbs the default bounded coordinates for local
+    multi-starts. ``selection_mask`` selects checkpoints on disjoint held-out
+    observations; only training observations contribute to gradients. Returned
+    objective values always describe the selected point on the training mask.
+    ``callback`` receives standard solver progress every ``record_frequency``
+    updates and may request early stopping through ``stop_requested``.
+    """
+
+    def __init__(self, starts=32, steps=1000, lr=0.03, seed=42, capture=False,
+                 initial_spread=None, selection_mask=None, callback=None, record_frequency=25):
+        self.settings = dict(starts=starts, steps=steps, lr=lr, seed=seed, capture=capture,
+                             initial_spread=initial_spread, selection_mask=selection_mask,
+                             callback=callback, record_frequency=record_frequency)
+
+    def solve(self, problem, **kwargs):
+        settings = self.settings | kwargs
+        starts, steps, lr, seed = (settings[n] for n in ("starts", "steps", "lr", "seed"))
+        if starts < 1 or steps < 1 or lr <= 0:
+            raise ValueError("starts, steps and lr must be positive")
+        if settings["initial_spread"] is not None and settings["initial_spread"] < 0:
+            raise ValueError("initial_spread must be nonnegative")
+        frequency = settings["record_frequency"]
+        if frequency < 1:
+            raise ValueError("record_frequency must be positive")
+        progress = self._progress_callback(settings["callback"], verbose=False) if settings["callback"] is not None else None
+        if problem.objective_names not in (["rmse"], ["mse"], ["weighted_rmse"]):
+            raise ValueError("AdamSolver supports a single RMSE, WeightedRMSE or MSE objective")
+        model = problem._model
+        names = problem.param_names
+        if not names:
+            raise ValueError("AdamSolver requires at least one calibratable parameter")
+        lower, upper = (model.tensor(v) for v in problem.bounds)
+        logarithmic = (lower > 0) & (upper / lower.clamp_min(1e-30) > 100)
+        lower = torch.where(logarithmic, lower.clamp_min(1e-30).log(), lower)
+        upper = torch.where(logarithmic, upper.clamp_min(1e-30).log(), upper)
+        generator = torch.Generator(device=model.device).manual_seed(seed)
+        u = torch.rand((starts, len(names)), generator=generator, device=model.device,
+                       dtype=model.dtype).clamp(0.001, 0.999)
+        initial = model.tensor([model.read_flat_parameter(n) for n in names])
+        initial = torch.where(logarithmic, initial.clamp_min(1e-30).log(), initial)
+        eps = torch.finfo(model.dtype).eps
+        u[0] = ((initial - lower) / (upper - lower).clamp_min(1e-30)).clamp(eps, 1 - eps)
+        coordinates = torch.logit(u)
+        if settings["initial_spread"] is not None:
+            coordinates = coordinates[0] + settings["initial_spread"] * torch.randn(
+                coordinates.shape, generator=generator, device=model.device, dtype=model.dtype)
+            coordinates[0] = torch.logit(u[0])
+        z = torch.nn.Parameter(coordinates)
+        capture = settings["capture"]
+        if capture and (model.device.type != "cuda" or steps < 4):
+            raise ValueError("CUDA graph capture requires a CUDA model and at least four steps")
+        optimizer = torch.optim.Adam([z], lr=lr, capturable=model.device.type == "cuda")
+        mask = problem._objective_masks[0]
+        mask = problem._mask if mask is None else mask
+        mask = np.ones(len(problem._observed), bool) if mask is None else mask.copy()
+        mask &= np.isfinite(problem._observed)
+        sample_weights = getattr(problem._objectives[0], "weights", None)
+        if sample_weights is not None:
+            if sample_weights.shape != problem._observed.shape:
+                raise ValueError("Weight shape must match observations")
+            mask &= sample_weights > 0
+        if not mask.any():
+            raise ValueError("No finite observations selected")
+        observed = model.tensor(problem._observed[mask])
+        fit_weights = None if sample_weights is None else model.tensor(sample_weights[mask])
+        if fit_weights is not None:
+            fit_weights = fit_weights / fit_weights.sum()
+        selection = settings["selection_mask"]
+        if selection is not None:
+            selection = model._prepared_df[selection] if isinstance(selection, str) else selection
+            selection = np.asarray(selection, dtype=bool) & np.isfinite(problem._observed)
+            if sample_weights is not None:
+                selection &= sample_weights > 0
+            if selection.shape != mask.shape or not selection.any() or (selection & mask).any():
+                raise ValueError("selection_mask must select finite observations disjoint from training")
+            selection_observed = model.tensor(problem._observed[selection])
+            selection_weights = None if sample_weights is None else model.tensor(sample_weights[selection])
+            if selection_weights is not None:
+                selection_weights = selection_weights / selection_weights.sum()
+            selection = torch.as_tensor(np.flatnonzero(selection), device=model.device)
+        mask = torch.as_tensor(np.flatnonzero(mask), device=model.device)
+        history = []
+        best_f = model.tensor(float("inf"))
+        best_selection = model.tensor(float("inf"))
+        best_x = torch.zeros_like(lower)
+        current_f, current_selection = best_f.clone(), best_selection.clone()
+
+        def evaluate():
+            x = lower + (upper - lower) * z.sigmoid()
+            x = torch.where(logarithmic, torch.where(logarithmic, x, 0).exp(), x)
+            prediction = model.forward(x, names)
+            error = (prediction[:, mask] - observed).square()
+            loss = error.mean(1) if fit_weights is None else (error * fit_weights).sum(1)
+            criterion = loss
+            if selection is not None:
+                error = (prediction[:, selection] - selection_observed).square()
+                criterion = error.mean(1) if selection_weights is None else (error * selection_weights).sum(1)
+            if problem.objective_names != ["mse"]:
+                loss = loss.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
+                criterion = criterion.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
+            if problem.n_ieq_constr:
+                penalty = 1e6 * model.tensor_constraints(x, names).clamp_min(0).square().sum(1)
+                loss, criterion = loss + penalty, criterion + penalty
+            with torch.no_grad():
+                index = criterion.argmin()
+                score = criterion.gather(0, index.reshape(1)).squeeze(0)
+                candidate = x.index_select(0, index.reshape(1)).squeeze(0)
+                improved = score < best_selection
+                best_x.copy_(torch.where(improved, candidate, best_x))
+                best_f.copy_(torch.where(improved, loss.gather(0, index.reshape(1)).squeeze(0), best_f))
+                best_selection.copy_(torch.minimum(best_selection, score))
+                if progress is not None:
+                    current_f.copy_(loss.gather(0, index.reshape(1)).squeeze(0))
+                    current_selection.copy_(score)
+            return loss
+
+        def update():
+            optimizer.zero_grad(set_to_none=True)
+            evaluate().sum().backward()
+            optimizer.step()
+
+        start = 0
+        if capture:
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(stream):
+                for _ in range(3):
+                    update()
+            torch.cuda.current_stream().wait_stream(stream)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                update()
+            start = 4  # Warm-up and capture execute four real, counted updates.
+        completed = start
+        for step in range(start, steps):
+            graph.replay() if capture else update()
+            completed = step + 1
+            if step % frequency == 0:
+                history.append(GenerationRecord(step + 1, best_x.detach().cpu().numpy()[None].copy(),
+                                                 np.array([[best_f.item()]]), 1))
+                if progress is not None:
+                    progress(dict(generation=completed, n_evals=completed * starts, n_pareto=1,
+                                  pareto_F=history[-1].F, objective_names=problem.objective_names,
+                                  minimize_flags=problem.minimize_flags, completed=completed, total=steps,
+                                  selection_score=best_selection.item(),
+                                  training_score=current_f.item(),
+                                  validation_score=current_selection.item() if selection is not None else None,
+                                  evaluated_updates=completed - 1))
+                    if progress.stop_requested:
+                        break
+        if capture:
+            # Free captured activations before allocating the final scoring pass.
+            torch.cuda.synchronize(model.device)
+            optimizer.zero_grad(set_to_none=True)
+            del graph
+            torch.cuda.empty_cache()
+        with torch.no_grad():
+            evaluate()
+        if progress is not None and not progress.stop_requested:
+            progress(dict(generation=completed + 1, n_evals=(completed + 1) * starts, n_pareto=1,
+                          pareto_F=np.array([[best_f.item()]]), objective_names=problem.objective_names,
+                          minimize_flags=problem.minimize_flags, completed=completed, total=steps,
+                          selection_score=best_selection.item(), training_score=current_f.item(),
+                          validation_score=current_selection.item() if selection is not None else None,
+                          evaluated_updates=completed))
+        best_x, best_f = best_x.cpu().numpy(), best_f.item()
+        if not np.isfinite(best_f):
+            raise FloatingPointError("Adam found no finite objective values")
+        history.append(GenerationRecord(completed + 1, best_x[None], np.array([[best_f]]), 1))
+        return CalibrationResult(history, best_x[None], np.array([[best_f]]), names,
+                                 problem.objective_names, problem.minimize_flags,
+                                 n_evaluations=(completed + 1) * starts)

@@ -17,6 +17,8 @@ Public API
      - Mean squared error
    * - :class:`RMSE`
      - Root mean squared error
+   * - :class:`WeightedRMSE`
+     - Root mean squared error with fixed observation weights
    * - :class:`MAE`
      - Mean absolute error
    * - :class:`PeakWeightedMSE`
@@ -69,6 +71,8 @@ Public API
      - Any Platypus algorithm (requires platypus-opt)
    * - :class:`ScipySolver`
      - SciPy single-objective (requires scipy)
+   * - :class:`AdamSolver`
+     - Bounded, batched gradient calibration (requires torch)
 
 **Callbacks**
 
@@ -91,6 +95,7 @@ from .objectives import (
     MAE,
     MSE,
     RMSE,
+    WeightedRMSE,
     NashSutcliffe,
     PeakWeightedMSE,
     PBIAS,
@@ -108,6 +113,7 @@ __all__ = [
     "IObjective",
     "MSE",
     "RMSE",
+    "WeightedRMSE",
     "MAE",
     "PeakWeightedMSE",
     "NashSutcliffe",
@@ -128,7 +134,15 @@ __all__ = [
     "ParticleSwarmSolver",
     "PlatypusSolver",
     "ScipySolver",
+    "AdamSolver",
     # Callbacks
     "ProgressCallback",
     "EarlyStopping",
 ]
+
+
+def __getattr__(name):
+    if name == "AdamSolver":
+        from .solvers import AdamSolver
+        return AdamSolver
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

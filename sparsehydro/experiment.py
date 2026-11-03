@@ -248,12 +248,13 @@ def score_runs(
     :rtype: pandas.DataFrame
     """
     rows = []
+    metrics = tuple(metrics)
+    obs = data[observed].to_numpy(dtype=float)
     for name, run in runs.items():
+        pred = run.prediction[predicted].to_numpy(dtype=float)
         for split, selector in splits.items():
             values = data[selector] if isinstance(selector, str) else selector(data)
             mask = np.asarray(values, dtype=bool)
-            obs = data.loc[mask, observed].to_numpy(dtype=float)
-            pred = run.prediction.loc[mask, predicted].to_numpy(dtype=float)
             row = {
                 "experiment": name,
                 "split": split,
@@ -261,6 +262,6 @@ def score_runs(
                 "seconds": run.elapsed_seconds,
                 **run.case.tags,
             }
-            row.update({metric.name: metric.evaluate(obs, pred) for metric in metrics})
+            row.update({metric.name: metric.compute(obs, pred, mask=mask) for metric in metrics})
             rows.append(row)
     return pd.DataFrame(rows)

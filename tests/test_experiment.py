@@ -40,6 +40,18 @@ def test_case_names_must_be_unique():
         Experiment([_case(), _case()])
 
 
+def test_weighted_scores_preserve_full_row_alignment_for_every_split():
+    from sparsehydro.calibration import WeightedRMSE
+    data = _data()
+    runs = Experiment([_case()]).run(data)
+    metric = WeightedRMSE(np.linspace(.1, 1, len(data)))
+    scores = score_runs(runs, data, {"train":"train", "validation":lambda d: ~d.train},
+                       "observed", "Q_pred", iter([metric]))
+    for split, mask in [("train", data.train), ("validation", ~data.train)]:
+        expected = metric.compute(data.observed, runs["triangle"].prediction.Q_pred, mask)
+        assert scores.loc[scores.split.eq(split), "weighted_rmse"].iloc[0] == pytest.approx(expected)
+
+
 def test_early_stopping_tracks_stale_fronts():
     stop = EarlyStopping(patience=2, min_delta=0.1)
     for value in (3.0, 2.95, 2.94):

@@ -28,7 +28,7 @@ import paths mirror the package structure:
 
    # Everything else via its parent sub-package
    from sparsehydro.models import AMMModel, EnsembleModel, SeasonalityModel
-   from sparsehydro.models.rdii import RDIIModel, IAModel, RTKTriangle
+   from sparsehydro.models.rdii import RDIIModel, IAModel, RTKTriangle, TorchRTKModel
    from sparsehydro.models.unithydrograph import (
        GammaUH, NashUH, TriangleUH, SequentialFitter, SequentialFitSummary,
    )
@@ -37,7 +37,7 @@ import paths mirror the package structure:
    from sparsehydro.calibration import (
        CalibrationProblem, CalibrationResult,
        MSE, RMSE, NashSutcliffe, KGE, PeakWeightedMSE,
-       NSGAIISolver, ScipySolver, PlatypusSolver, ParticleSwarmSolver,
+       NSGAIISolver, ScipySolver, PlatypusSolver, ParticleSwarmSolver, AdamSolver,
    )
    from sparsehydro.visualization import plot_timeseries, plot_calibration_dashboard
 
@@ -471,7 +471,7 @@ hydrographs:
 
    from sparsehydro.models.rdii import RDIIModel
 
-   model = RDIIModel(n_triangles=3)
+   model = RDIIModel()  # three triangles by default
    model.initialize()
    model.validate()
 
@@ -482,7 +482,29 @@ hydrographs:
 Initial Abstraction
 ~~~~~~~~~~~~~~~~~~~
 
+.. seealso::
+
+   :doc:`rtk_torch` for the differentiable model and CUDA calibration workflow.
+
 .. automodule:: sparsehydro.models.rdii.initial_abstraction
+   :members:
+   :show-inheritance:
+
+RTK Torch Model
+~~~~~~~~~~~~~~~
+
+.. automodule:: sparsehydro.models.rdii.torch_rtk
+   :members:
+   :show-inheritance:
+
+LSTM Hydrologic Model
+~~~~~~~~~~~~~~~~~~~~~
+
+.. seealso::
+
+   :doc:`lstm` for the shared calibration interface and chronological validation.
+
+.. automodule:: sparsehydro.models.lstm
    :members:
    :show-inheritance:
 
@@ -622,6 +644,13 @@ Requires ``scipy``:
    pip install scipy
 
 .. automodule:: sparsehydro.calibration.solvers.scipy_solver
+   :members:
+   :show-inheritance:
+
+Adam Solver
+~~~~~~~~~~~
+
+.. automodule:: sparsehydro.calibration.solvers.adam
    :members:
    :show-inheritance:
 

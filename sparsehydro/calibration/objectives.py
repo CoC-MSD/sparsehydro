@@ -218,6 +218,43 @@ class RMSE(IObjective):
         return float(np.sqrt(np.mean((obs - pred) ** 2)))
 
 
+class WeightedRMSE(RMSE):
+    """RMSE with fixed nonnegative observation weights, respecting score masks.
+
+    Weights of ``1 / storm_timestep_count`` give every complete storm equal
+    total weight. Splits must keep storms intact. Weights are configuration,
+    never inferred from held-out residuals. Ordinary solvers and Adam use the
+    same objective; ``compute`` applies weights after finite-value/mask selection.
+    The weight vector must follow the prepared observation order.
+    """
+
+    name = "weighted_rmse"
+
+    def __init__(self, weights, mask=None):
+        super().__init__(mask)
+        self.weights = np.asarray(weights, dtype=float)
+        if self.weights.ndim != 1 or not np.isfinite(self.weights).all() or (self.weights < 0).any():
+            raise ValueError("weights must be a finite, nonnegative vector")
+
+    def evaluate(self, observed, predicted):
+        return self.compute(observed, predicted)
+
+    def compute(self, observed, predicted, mask=None):
+        obs, pred = np.asarray(observed, dtype=float), np.asarray(predicted, dtype=float)
+        if obs.shape != pred.shape or obs.shape != self.weights.shape:
+            raise ValueError("Observation, prediction and weight shapes must match")
+        selected = np.isfinite(obs) & np.isfinite(pred) & (self.weights > 0)
+        effective = self.mask if mask is None else mask
+        if effective is not None:
+            effective = np.asarray(effective, dtype=bool)
+            if effective.shape != obs.shape:
+                raise ValueError("Mask shape must match observations")
+            selected &= effective
+        if not selected.any():
+            raise ValueError("No finite, positive-weight observations selected")
+        return float(np.sqrt(np.average((obs[selected] - pred[selected]) ** 2, weights=self.weights[selected])))
+
+
 class MAE(IObjective):
     """Mean absolute error.
 
