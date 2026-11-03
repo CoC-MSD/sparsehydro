@@ -204,4 +204,24 @@ __all__ = [
     "plot_sequential_fit",
     "plot_parameter_evolution",
     "plot_effective_area",
+    "msdgc_event_diagnostics",
+    "plot_msdgc_events",
+    "summarize_msdgc_events",
 ]
+
+def msdgc_event_diagnostics(*args, **kwargs):
+    """Compute MSDGC event peaks and moving-window volumes; see :mod:`.msdgc`."""
+    from .msdgc import event_diagnostics
+    return event_diagnostics(*args, **kwargs)
+
+
+def plot_msdgc_events(*args, **kwargs):
+    """Plot equal-scale MSDGC event agreement panels; see :mod:`.msdgc`."""
+    from .msdgc import make_figure
+    return make_figure(*args, **kwargs)
+
+
+def summarize_msdgc_events(*args, **kwargs):
+    """Summarize calibration/validation agreement; see :mod:`.msdgc`."""
+    from .msdgc import summarize
+    return summarize(*args, **kwargs)
