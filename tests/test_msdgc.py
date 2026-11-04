@@ -4,13 +4,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sparsehydro.visualization.msdgc import (
+from sparsehydro.visualization.one_one_plots import (
     CFS_SECONDS_TO_MG, agreement, event_diagnostics, make_figure,
     maximum_window_volume, zone_durations,
 )
 
 
 def test_fractional_window_and_linear_interior_maximum():
+    """Verify fractional window and linear interior maximum."""
     constant = maximum_window_volume([2, 2, 2], 450, 300)
     assert constant["volume_mg"] == pytest.approx(900 * CFS_SECONDS_TO_MG)
     triangle = maximum_window_volume([0, 2, 0], 300, 300, "instantaneous")
@@ -21,6 +22,7 @@ def test_fractional_window_and_linear_interior_maximum():
 
 
 def test_duration_clamps_and_degenerate_agreement():
+    """Verify duration clamps and degenerate agreement."""
     assert zone_durations(1440) == dict(conveyance=30, storage=240, treatment=1080)
     assert zone_durations(20) == dict(conveyance=15, storage=20, treatment=30)
     assert np.isnan(agreement([1, 1], [1, 1])["ccc"])
@@ -28,6 +30,7 @@ def test_duration_clamps_and_degenerate_agreement():
 
 
 def test_coarse_resolution_is_explicit_and_gaps_are_not_silently_dropped():
+    """Verify coarse resolution is explicit and gaps are not silently dropped."""
     frame = pd.DataFrame(dict(datetime=pd.date_range("2020-01-01", periods=8, freq="15min"),
         event_id=[1]*4+[2]*4, observed_cfs=[1.]*8, model=[1.]*8))
     with pytest.raises(ValueError, match="Coarser"):

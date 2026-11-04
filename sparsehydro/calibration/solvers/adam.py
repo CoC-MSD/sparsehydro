@@ -23,11 +23,41 @@ class AdamSolver(ISolver):
 
     def __init__(self, starts=32, steps=1000, lr=0.03, seed=42, capture=False,
                  initial_spread=None, selection_mask=None, callback=None, record_frequency=25):
+        """Initialize the configuration and runtime state.
+
+        :param starts: Number of independent parameter candidates optimized together.
+        :type starts: int
+        :param steps: Maximum number of Adam updates.
+        :type steps: int
+        :param lr: Positive Adam learning rate.
+        :type lr: float
+        :param seed: Random seed for reproducible initialization.
+        :type seed: int or None
+        :param capture: Whether to capture Adam updates in a CUDA graph.
+        :type capture: bool
+        :param initial_spread: Optional standard deviation of local starts in bounded coordinates.
+        :type initial_spread: float or None
+        :param selection_mask: Optional held-out boolean mask or column name, disjoint from training.
+        :type selection_mask: str or array-like or None
+        :param callback: Optional callable receiving standard solver progress events.
+        :type callback: Callable or None
+        :param record_frequency: Optimizer iterations between history and progress records.
+        :type record_frequency: int
+        """
         self.settings = dict(starts=starts, steps=steps, lr=lr, seed=seed, capture=capture,
                              initial_spread=initial_spread, selection_mask=selection_mask,
                              callback=callback, record_frequency=record_frequency)
 
     def solve(self, problem, **kwargs):
+        """Calibrate the model using the configured solver settings.
+
+        :param problem: Prepared calibration problem with model, bounds and objectives.
+        :type problem: CalibrationProblem
+        :param kwargs: Overrides for the solver constructor settings.
+        :type kwargs: dict
+        :returns: Calibration history and the selected parameter and objective values.
+        :rtype: CalibrationResult
+        """
         settings = self.settings | kwargs
         starts, steps, lr, seed = (settings[n] for n in ("starts", "steps", "lr", "seed"))
         if starts < 1 or steps < 1 or lr <= 0:
@@ -101,6 +131,11 @@ class AdamSolver(ISolver):
         current_f, current_selection = best_f.clone(), best_selection.clone()
 
         def evaluate():
+            """Score all starts and retain the best checkpoint without detaching gradients.
+
+            :returns: Objective value for each candidate.
+            :rtype: torch.Tensor
+            """
             x = lower + (upper - lower) * z.sigmoid()
             x = torch.where(logarithmic, torch.where(logarithmic, x, 0).exp(), x)
             prediction = model.forward(x, names)
@@ -130,6 +165,7 @@ class AdamSolver(ISolver):
             return loss
 
         def update():
+            """Apply one Adam update to the bounded parameter coordinates."""
             optimizer.zero_grad(set_to_none=True)
             evaluate().sum().backward()
             optimizer.step()

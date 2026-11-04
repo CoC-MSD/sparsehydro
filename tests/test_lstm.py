@@ -11,11 +11,21 @@ from sparsehydro.registry import registry
 
 
 def forcing(n=48):
+    """Build regular synthetic rainfall forcing.
+
+    :param n: Test configuration for this case.
+    :type n: int
+    """
     return pd.DataFrame({"datetime": pd.date_range("2020", periods=n, freq="15min"),
                          "rainfall_in": np.resize([0, .1, .3, 0], n)})
 
 
 def model(**kwargs):
+    """Initialize an LSTM model with the supplied test configuration.
+
+    :param kwargs: Keyword options forwarded to the underlying implementation.
+    :type kwargs: dict
+    """
     m = LSTMModel(hidden_size=3, dtype=torch.float64, **kwargs)
     m.initialize()
     m.prepare(forcing())
@@ -23,6 +33,7 @@ def model(**kwargs):
 
 
 def test_causal_predictions_and_registry_edits():
+    """Verify causal predictions and registry edits."""
     m = model()
     assert registry.get("lstm") is LSTMModel
     assert m.validate()
@@ -42,6 +53,7 @@ def test_causal_predictions_and_registry_edits():
 
 
 def test_functional_weights_match_native_and_gradients():
+    """Verify functional weights match native and gradients."""
     m = model()
     x = m.tensor(m.get_vector_parameter("weights").values).requires_grad_()
     prediction = m.forward(x, m._names)
@@ -61,6 +73,7 @@ def test_functional_weights_match_native_and_gradients():
 
 
 def test_same_adam_and_experiment_interface_ignores_unused_targets():
+    """Verify same adam and experiment interface ignores unused targets."""
     df = forcing()
     truth = model(seed=4).predict().rdii_cfs
     df["observed"] = truth
@@ -84,6 +97,11 @@ def test_same_adam_and_experiment_interface_ignores_unused_targets():
 
 @pytest.mark.parametrize("change", ["nan", "irregular", "reverse", "empty"])
 def test_invalid_forcing(change):
+    """Verify invalid forcing.
+
+    :param change: Test configuration for this case.
+    :type change: Callable
+    """
     m, df = model(), forcing()
     if change == "nan":
         df.loc[0, "rainfall_in"] = np.nan
@@ -99,6 +117,7 @@ def test_invalid_forcing(change):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_cuda_prediction_and_solver():
+    """Verify cuda prediction and solver."""
     cpu, gpu = model(), model(device="cuda")
     np.testing.assert_allclose(cpu.predict().rdii_cfs, gpu.predict().rdii_cfs, rtol=1e-6)
     df = forcing().assign(observed=2)

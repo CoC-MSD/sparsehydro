@@ -83,6 +83,7 @@ try:
             :param problem: Calibration problem wrapping model + data + objectives.
             :type problem: CalibrationProblem
             :param kwargs: Per-call overrides: ``method``, ``objective_index``,
+            :type kwargs: dict
                 ``maxiter``, ``seed``, ``verbose``, ``callback``.
             :returns: Result with the single best solution.
             :rtype: CalibrationResult
@@ -102,11 +103,27 @@ try:
             progress = self._progress_callback(callback, verbose)
 
             def scalar_fn(x: np.ndarray) -> float:
+                """Evaluate the single objective for a SciPy parameter vector.
+
+                :param x: Current physical parameter vector.
+                :type x: numpy.ndarray
+                :returns: Single objective in minimization form.
+                :rtype: float
+                """
                 nonlocal n_evals
                 n_evals += 1
                 return float(worker.evaluate(x)[obj_idx])
 
             def _callback(xk, *args):
+                """Record a SciPy iteration and honor a graceful stop request.
+
+                :param xk: Current parameter vector supplied by SciPy.
+                :type xk: numpy.ndarray
+                :param args: Additional SciPy callback arguments (unused).
+                :type args: tuple
+                :returns: Whether graceful termination was requested.
+                :rtype: bool
+                """
                 nonlocal iteration
                 iteration += 1
                 x = np.asarray(getattr(xk, "x", xk), dtype=float)

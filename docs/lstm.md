@@ -70,12 +70,14 @@ validation is the separate held-out observation mask.
 
 An LSTM learns gated storage and release behavior instead of explicit RTK
 pathways. It can represent different nonlinear responses, but more learned
-weights do not guarantee better future-event predictions. See the
-[fixed event holdout](../../torch_experiments/experiments/event_validation/README.md) for the current
-109-calibration/27-validation-event protocol. The earlier
-[chronological comparison](../../torch_experiments/experiments/lstm_comparison/README.md) and
-[notebook](../sparsehydro/notebooks/Hydrologic_Model_Comparison.ipynb) are retained
-as historical results.
+weights do not guarantee better future-event predictions. The [LSTM hello-world notebook](../sparsehydro/notebooks/LSTM.ipynb) loads data,
+explains storm grouping, reserves 27 event IDs, initializes the model, fits it,
+and plots held-out predictions using the same interface as Torch RTK. Its fixed
+budget selects on training loss only; validation observations are used solely
+for the final report. Run all cells to perform a fresh fit.
+
+Previous comparison/report notebooks are preserved in the
+[experiment archive](../experiments/notebooks/README.md).
 
 Implementation references: [PyTorch LSTM](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html)
 and [functional_call](https://docs.pytorch.org/docs/stable/generated/torch.func.functional_call.html).

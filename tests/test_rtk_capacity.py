@@ -13,6 +13,11 @@ from sparsehydro.models.rdii.torch_rtk import TorchRTKModel
 
 @pytest.mark.parametrize("components", [334, 1000])
 def test_large_component_bank_matches_original_and_differentiates(components):
+    """Verify large component bank matches original and differentiates.
+
+    :param components: Test configuration for this case.
+    :type components: int
+    """
     data = pd.DataFrame({"datetime": pd.date_range("2020", periods=64, freq="15min"),
                          "rainfall_in": np.random.default_rng(42).choice([0, 0.02, 0.2], 64)})
     models = []
@@ -41,6 +46,13 @@ def test_large_component_bank_matches_original_and_differentiates(components):
 @pytest.mark.parametrize("device,capture", [("cpu", False)] +
                          ([("cuda", False), ("cuda", True)] if torch.cuda.is_available() else []))
 def test_selection_mask_uses_held_out_data_without_changing_training_objective(device, capture):
+    """Verify selection mask uses held out data without changing training objective.
+
+    :param device: Torch device used for tensor evaluation.
+    :type device: str or torch.device
+    :param capture: Whether to capture Adam updates in a CUDA graph.
+    :type capture: bool
+    """
     m = TorchRTKModel(ia_model=IAModel(kT=0), device=device)
     m.initialize()
     for name in m.scalar_parameter_names:
@@ -66,6 +78,7 @@ def test_selection_mask_uses_held_out_data_without_changing_training_objective(d
 
 
 def test_small_physical_weights_survive_local_start_initialization():
+    """Verify small physical weights survive local start initialization."""
     m = TorchRTKModel(ia_model=IAModel(kT=0), dtype=torch.float32)
     m.initialize()
     for name in m.scalar_parameter_names:
@@ -82,6 +95,7 @@ def test_small_physical_weights_survive_local_start_initialization():
 
 
 def test_adam_progress_and_early_stop_count_actual_population_evaluations():
+    """Verify adam progress and early stop count actual population evaluations."""
     m = TorchRTKModel(ia_model=IAModel(kT=0))
     m.initialize()
     for name in m.scalar_parameter_names:
@@ -92,6 +106,11 @@ def test_adam_progress_and_early_stop_count_actual_population_evaluations():
         "observed": "observed", "predicted": "rdii_cfs"})
     events = []
     def callback(info):
+        """Record progress and request termination after the second event.
+
+        :param info: Test configuration for this case.
+        :type info: dict
+        """
         events.append(info)
         callback.stop_requested = len(events) == 2
     result = AdamSolver(starts=2, steps=10, callback=callback, record_frequency=1).solve(problem)

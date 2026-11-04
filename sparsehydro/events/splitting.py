@@ -15,6 +15,17 @@ def group_storm_events(events, *, gap_hours=24, validation_events=None, seed=202
     is supplied, ``split`` assigns whole groups to fixed fit/validation roles.
     The count refers to original event IDs, not groups. A seeded subset-sum
     selection achieves that exact count without splitting a storm group.
+
+    :param events: Event table to group, summarize or plot.
+    :type events: pandas.DataFrame
+    :param gap_hours: Minimum dry separation in hours before starting a new storm group.
+    :type gap_hours: float
+    :param validation_events: Optional exact number of event IDs to reserve as whole storm groups.
+    :type validation_events: int or None
+    :param seed: Random seed for reproducible initialization.
+    :type seed: int or None
+    :returns: Chronological events with storm_id and optional fit/validation split.
+    :rtype: pandas.DataFrame
     """
     df = events.copy()
     for name in ["start", "end"]:

@@ -54,7 +54,13 @@ FLOW_BASES = ("total", "rdii", "unspecified")
 
 
 def zone_durations(duration_minutes: float) -> dict[str, float]:
-    """Return the exact duration rules, with inclusive minimum/maximum clamps."""
+    """Return the exact duration rules, with inclusive minimum/maximum clamps.
+
+    :param duration_minutes: Positive event duration in minutes.
+    :type duration_minutes: float
+    :returns: Conveyance, storage and treatment durations in minutes.
+    :rtype: dict[str, float]
+    """
     if not np.isfinite(duration_minutes) or duration_minutes <= 0:
         raise ValueError("Event duration must be positive and finite.")
     return {
@@ -76,6 +82,17 @@ def maximum_window_volume(
     series' temporal support. Observed and modeled calls must use the SAME
     duration. A window that does not fit raises ValueError; it is never clipped.
     No extrapolation, gap filling, or flow clipping is performed here.
+
+    :param flow: Finite flow rates in cubic feet per second.
+    :type flow: Iterable[float]
+    :param duration_seconds: Positive moving-window duration in seconds, within series support.
+    :type duration_seconds: float
+    :param step_seconds: Positive reporting interval in seconds.
+    :type step_seconds: float
+    :param sample_kind: Sampling convention: interval-start, interval-end or instantaneous.
+    :type sample_kind: str
+    :returns: Maximum volume in MG and window start/end offsets in seconds.
+    :rtype: dict[str, float]
     """
     q = np.asarray(list(flow) if not isinstance(flow, np.ndarray) else flow, dtype=float)
     if q.ndim != 1 or len(q) == 0 or not np.isfinite(q).all():
@@ -125,6 +142,13 @@ def maximum_window_volume(
         cumulative = np.concatenate(([0.0], np.cumsum(q * step_seconds)))
 
         def integral(t: np.ndarray) -> np.ndarray:
+            """Integrate flow from the beginning of temporal support to each offset.
+
+            :param t: Offsets in seconds from the beginning of temporal support.
+            :type t: numpy.ndarray
+            :returns: Cumulative volume in cubic feet at each offset.
+            :rtype: numpy.ndarray
+            """
             return np.interp(t, edges, cumulative)
 
     volumes = integral(candidates + width) - integral(candidates)
@@ -137,12 +161,28 @@ def maximum_window_volume(
 
 
 def _validate_step(step_minutes: float) -> None:
+    """Require a finite reporting interval greater than zero and at most five minutes.
+
+    :param step_minutes: Reporting interval in minutes; values above five require allow_coarse.
+    :type step_minutes: float
+    """
     if not np.isfinite(step_minutes) or not 0 < step_minutes <= 5:
         raise ValueError("step_minutes must be > 0 and <= 5. Coarser data need an approved method.")
 
 
 def _event_split(event: pd.DataFrame, event_id: int,
                  validation_event_ids: tuple[int, ...] | None) -> str:
+    """Resolve a consistent calibration or validation label for an event.
+
+    :param event: Rows belonging to one event.
+    :type event: pandas.DataFrame
+    :param event_id: Identifier of the complete event response window.
+    :type event_id: int
+    :param validation_event_ids: Optional validation IDs overriding split labels; an empty tuple selects none.
+    :type validation_event_ids: tuple[int, ...] or None
+    :returns: The calibration or validation label.
+    :rtype: str
+    """
     if validation_event_ids is not None:
         return "validation" if event_id in validation_event_ids else "calibration"
     if "split" not in event:
@@ -174,6 +214,29 @@ def event_diagnostics(
     allow_coarse=True explicitly permits native coarse-resolution diagnostics.
     on_invalid='flag' retains bad events as NaN rows with a qc_message.
     A short event retains its valid peak/zone metrics and flags unsupported zones.
+
+    :param predictions: Table containing datetime, event_id, observed_cfs and the experiment flow column.
+    :type predictions: pandas.DataFrame
+    :param experiment: Experiment name identifying the modeled flow column or diagnostics.
+    :type experiment: str
+    :param validation_event_ids: Optional validation IDs overriding split labels; an empty tuple selects none.
+    :type validation_event_ids: tuple[int, ...] or None
+    :param critical_months: Calendar months highlighted in plots, without affecting scores.
+    :type critical_months: tuple[int, ...]
+    :param step_minutes: Reporting interval in minutes; values above five require allow_coarse.
+    :type step_minutes: float
+    :param sample_kind: Sampling convention: interval-start, interval-end or instantaneous.
+    :type sample_kind: str
+    :param flow_basis: Declared flow basis: total, rdii or unspecified.
+    :type flow_basis: str
+    :param negative_flow_policy: Whether negative flows raise an error or are explicitly clipped.
+    :type negative_flow_policy: str
+    :param on_invalid: Whether invalid events raise an error or remain as flagged rows.
+    :type on_invalid: str
+    :param allow_coarse: Whether to permit diagnostics at native intervals above five minutes.
+    :type allow_coarse: bool
+    :returns: Event peaks, zone volumes, window locations and quality flags.
+    :rtype: pandas.DataFrame
     """
     if allow_coarse and np.isfinite(step_minutes) and step_minutes > 5:
         warnings.warn("Native coarse-resolution diagnostic; not a 5-minute MSDGC compliance assessment.", UserWarning, stacklevel=2)
@@ -300,8 +363,22 @@ def agreement(observed: Iterable[float], modeled: Iterable[float]) -> dict[str, 
     CCC uses population covariance/variances consistently (ddof=0).
     Undefined statistics are NaN, including CCC for fewer than two pairs or
     identical constant series. Such cases are never assigned a perfect score.
+
+    :param observed: Observed values in matching sample order.
+    :type observed: array-like
+    :param modeled: Modeled values paired with observations.
+    :type modeled: Iterable[float]
+    :returns: Agreement statistics and counts of retained and excluded pairs.
+    :rtype: dict[str, float | int]
     """
     def as_array(values: Iterable[float]) -> np.ndarray:
+        """Convert an iterable to a floating-point array.
+
+        :param values: Values to convert or inspect.
+        :type values: array-like
+        :returns: Floating-point values in input order.
+        :rtype: numpy.ndarray
+        """
         if isinstance(values, (np.ndarray, pd.Series, list, tuple)):
             return np.asarray(values, dtype=float)
         return np.asarray(list(values), dtype=float)
@@ -348,6 +425,13 @@ def agreement(observed: Iterable[float], modeled: Iterable[float]) -> dict[str, 
 
 
 def _complete_zone_mask(values: pd.DataFrame) -> pd.Series:
+    """Select events with finite metrics for every observed and modeled zone.
+
+    :param values: Values to convert or inspect.
+    :type values: pandas.DataFrame
+    :returns: Boolean mask aligned with the input index.
+    :rtype: pandas.Series
+    """
     columns = [f"{source}_{zone}" for zone in ZONES for source in ("observed", "modeled")]
     mask = pd.Series(np.isfinite(values[columns].to_numpy(dtype=float)).all(axis=1), index=values.index)
     if "zone_complete" in values:
@@ -356,6 +440,15 @@ def _complete_zone_mask(values: pd.DataFrame) -> pd.Series:
 
 
 def _metric_values(group: pd.DataFrame, metric: str) -> tuple[np.ndarray, np.ndarray]:
+    """Extract paired metrics, excluding incomplete events from zone comparisons.
+
+    :param group: Event diagnostics for the selected experiment and split.
+    :type group: pandas.DataFrame
+    :param metric: Peak or zone metric name.
+    :type metric: str
+    :returns: Observed and modeled metric arrays in matching event order.
+    :rtype: tuple[numpy.ndarray, numpy.ndarray]
+    """
     x, y = group[f"observed_{metric}"].to_numpy(dtype=float).copy(), group[f"modeled_{metric}"].to_numpy(dtype=float).copy()
     if metric in ZONES:
         incomplete = ~_complete_zone_mask(group).to_numpy()
@@ -368,6 +461,11 @@ def summarize(events: pd.DataFrame) -> pd.DataFrame:
 
     The mean-zone score is undefined unless all three CCCs are finite. No nanmean
     fallback is used. A high mean never substitutes for individual zone scores.
+
+    :param events: Event table to group, summarize or plot.
+    :type events: pandas.DataFrame
+    :returns: Agreement statistics by experiment, split and metric.
+    :rtype: pandas.DataFrame
     """
     if events.empty:
         raise ValueError("No event diagnostics to summarize.")
@@ -392,6 +490,17 @@ def summarize(events: pd.DataFrame) -> pd.DataFrame:
 
 
 def _axis_limit(values: pd.DataFrame, metric: str, overrides: dict[str, float]) -> float:
+    """Choose a common nonnegative axis maximum without hiding data.
+
+    :param values: Values to convert or inspect.
+    :type values: pandas.DataFrame
+    :param metric: Peak or zone metric name.
+    :type metric: str
+    :param overrides: Optional explicit axis maxima keyed by metric.
+    :type overrides: dict[str, float]
+    :returns: Positive common axis maximum.
+    :rtype: float
+    """
     raw = values[[f"observed_{metric}", f"modeled_{metric}"]].to_numpy(dtype=float)
     finite = raw[np.isfinite(raw)]
     maximum = float(finite.max()) if finite.size else 0.0
@@ -408,6 +517,15 @@ def _axis_limit(values: pd.DataFrame, metric: str, overrides: dict[str, float]) 
 
 
 def _fmt(value: float, digits: int = 3) -> str:
+    """Format finite values or label undefined statistics.
+
+    :param value: Numeric value to format.
+    :type value: float
+    :param digits: Number of decimal places for finite values.
+    :type digits: int
+    :returns: Formatted value or undefined label.
+    :rtype: str
+    """
     return f"{value:.{digits}f}" if np.isfinite(value) else "undefined"
 
 
@@ -419,7 +537,21 @@ def make_figure(
     *,
     show_density: bool = False,
 ) -> go.Figure:
-    """Equal-scale one-to-one plots. Density is optional, not a statistical test."""
+    """Equal-scale one-to-one plots. Density is optional, not a statistical test.
+
+    :param events: Event table to group, summarize or plot.
+    :type events: pandas.DataFrame
+    :param experiment: Experiment name identifying the modeled flow column or diagnostics.
+    :type experiment: str
+    :param axis_max: Optional shared observed/modeled axis maxima keyed by metric.
+    :type axis_max: dict[str, float] or None
+    :param critical_months: Calendar months highlighted in plots, without affecting scores.
+    :type critical_months: tuple[int, ...]
+    :param show_density: Whether to overlay descriptive calibration density contours.
+    :type show_density: bool
+    :returns: Four-panel event agreement figure.
+    :rtype: plotly.graph_objects.Figure
+    """
     axis_max = axis_max or {}
     unknown = set(axis_max).difference(panel[0] for panel in PANELS)
     if unknown:

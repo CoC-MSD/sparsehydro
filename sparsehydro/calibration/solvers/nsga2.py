@@ -61,6 +61,17 @@ try:
         def __init__(
             self, progress_callback, n_gen, objective_names=None, minimize_flags=None
         ) -> None:
+            """Initialize the configuration and runtime state.
+
+            :param progress_callback: Reporter receiving standard solver progress events.
+            :type progress_callback: Callable
+            :param n_gen: Maximum number of generations.
+            :type n_gen: int
+            :param objective_names: Objective names in column order.
+            :type objective_names: list[str] or None
+            :param minimize_flags: Whether each objective is minimized.
+            :type minimize_flags: list[bool] or None
+            """
             super().__init__()
             self.history: list[GenerationRecord] = []
             self._progress_callback = progress_callback
@@ -70,6 +81,11 @@ try:
             self.n_evaluations = 0
 
         def notify(self, algorithm) -> None:  # type: ignore[override]
+            """Record the current generation and report standard solver progress.
+
+            :param algorithm: Optimizer instance providing the current population and progress.
+            :type algorithm: pymoo.core.algorithm.Algorithm
+            """
             pop = algorithm.pop
             X = pop.get("X").copy()
             F = pop.get("F").copy()

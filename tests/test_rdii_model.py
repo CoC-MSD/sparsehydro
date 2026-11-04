@@ -277,7 +277,8 @@ class TestIAModelDesignDepletion(unittest.TestCase):
     def test_large_k_dep_annihilates_capacity(self):
         """k_dep → ∞: the bucket is destroyed within the first p* of rain with
         negligible absorption → excess → P.  (Absorption is maximised at an
-        interior k_dep ≈ 1/ia_max, not at the extremes.)"""
+        interior k_dep ≈ 1/ia_max, not at the extremes.)
+        """
         m = IAModel(ia_max=2.0, k_dep=1e6)
         m.ia_avail = 2.0
         excess = m.compute_excess(rainfall_mm=5.0)
@@ -403,6 +404,7 @@ class TestIAModelSnow(unittest.TestCase):
 class TestRTKTriangle(unittest.TestCase):
 
     def test_custom_T_bounds_are_registered(self):
+        """Verify custom T bounds are registered."""
         tri = RTKTriangle(T=2.0, T_bounds=(0.25, 4.0))
         tri.initialize()
         parameter = tri.get_scalar_parameter("T")
@@ -410,6 +412,7 @@ class TestRTKTriangle(unittest.TestCase):
         self.assertEqual(parameter.upper_bound, 4.0)
 
     def test_invalid_T_bounds_raise(self):
+        """Verify invalid T bounds raise."""
         with self.assertRaises(ValueError):
             RTKTriangle(T_bounds=(4.0, 0.25))
 
@@ -614,6 +617,7 @@ class TestRDIIModel(unittest.TestCase):
             self.assertIn(f"uh{i}_K", m.scalar_parameter_names)
 
     def test_default_pathways_use_triangle_T_bounds(self):
+        """Verify default pathways use triangle T bounds."""
         m = RDIIModel()
         m.initialize()
         expected = [(0.1, 240.0)] * 3

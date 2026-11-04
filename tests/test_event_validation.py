@@ -10,6 +10,7 @@ from sparsehydro.models.rdii import TorchRTKModel
 
 
 def test_grouping_overlap_and_chained_nearby_events_stay_together():
+    """Verify grouping overlap and chained nearby events stay together."""
     start = pd.Timestamp("2020")
     events = pd.DataFrame({"event_id": [1, 2, 3, 4, 5],
         "start": [start + pd.Timedelta(hours=h) for h in [0, 1, 27, 80, 160]],
@@ -22,6 +23,7 @@ def test_grouping_overlap_and_chained_nearby_events_stay_together():
 
 
 def test_exact_validation_count_impossible_without_splitting():
+    """Verify exact validation count impossible without splitting."""
     events = pd.DataFrame({"event_id": [1, 2], "start": ["2020-01-01"] * 2,
                            "end": ["2020-01-02"] * 2})
     with pytest.raises(ValueError, match="without splitting"):
@@ -29,6 +31,7 @@ def test_exact_validation_count_impossible_without_splitting():
 
 
 def test_standard_event_columns_and_fixed_109_27_count():
+    """Verify standard event columns and fixed 109 27 count."""
     starts = pd.date_range("2020", periods=136, freq="3D")
     events = pd.DataFrame({"event_id": np.arange(1, 137), "start_datetime": starts,
                            "end_datetime": starts + pd.Timedelta(hours=6)})
@@ -39,6 +42,7 @@ def test_standard_event_columns_and_fixed_109_27_count():
 
 
 def test_weighted_rmse_balances_storms_not_timesteps():
+    """Verify weighted rmse balances storms not timesteps."""
     observed, predicted = np.zeros(8), np.r_[np.full(2, 2.0), np.full(6, 6.0)]
     objective = WeightedRMSE(np.r_[np.full(2, .5), np.full(6, 1 / 6)])
     assert objective.compute(observed, predicted) == pytest.approx(np.sqrt(20))
@@ -56,6 +60,11 @@ def test_weighted_rmse_balances_storms_not_timesteps():
 
 @pytest.mark.parametrize("capture", [False, True])
 def test_same_weighted_objective_in_adam_and_generic_problem(capture):
+    """Verify same weighted objective in adam and generic problem.
+
+    :param capture: Whether to capture Adam updates in a CUDA graph.
+    :type capture: bool
+    """
     if capture and not torch.cuda.is_available():
         pytest.skip("CUDA required")
     n = 32

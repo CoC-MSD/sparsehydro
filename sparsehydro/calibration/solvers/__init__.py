@@ -9,6 +9,13 @@ __all__ = ["ISolver", "NSGAIISolver", "ParticleSwarmSolver", "PlatypusSolver", "
 
 
 def __getattr__(name):
+    """Load the optional Adam solver on demand.
+
+    :param name: Name of the requested export or parameter.
+    :type name: str
+    :returns: The lazily imported Adam solver class.
+    :rtype: type
+    """
     if name == "AdamSolver":
         from .adam import AdamSolver
         return AdamSolver

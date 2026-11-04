@@ -171,6 +171,8 @@ try:
                     y=df["rainfall_mm"].tolist(),
                     name=rainfall_label,
                     marker_color="steelblue",
+                    # Keep subpixel rainfall bars visible without resampling.
+                    marker_line=dict(color="steelblue", width=1),
                     opacity=0.7,
                 ),
                 row=1, col=1,

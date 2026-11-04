@@ -231,15 +231,42 @@ class WeightedRMSE(RMSE):
     name = "weighted_rmse"
 
     def __init__(self, weights, mask=None):
+        """Initialize the configuration and runtime state.
+
+        :param weights: Finite nonnegative observation weights in prepared row order.
+        :type weights: array-like
+        :param mask: Optional boolean observation mask; None uses the configured mask.
+        :type mask: array-like or None
+        """
         super().__init__(mask)
         self.weights = np.asarray(weights, dtype=float)
         if self.weights.ndim != 1 or not np.isfinite(self.weights).all() or (self.weights < 0).any():
             raise ValueError("weights must be a finite, nonnegative vector")
 
     def evaluate(self, observed, predicted):
+        """Evaluate the objective for the supplied observations and predictions.
+
+        :param observed: Observed values in matching sample order.
+        :type observed: array-like
+        :param predicted: Predicted values in matching sample order.
+        :type predicted: array-like
+        :returns: Weighted root mean squared error.
+        :rtype: float
+        """
         return self.compute(observed, predicted)
 
     def compute(self, observed, predicted, mask=None):
+        """Compute weighted RMSE over finite, positive-weight selected observations.
+
+        :param observed: Observed values in matching sample order.
+        :type observed: array-like
+        :param predicted: Predicted values in matching sample order.
+        :type predicted: array-like
+        :param mask: Optional boolean observation mask; None uses the configured mask.
+        :type mask: array-like or None
+        :returns: Weighted root mean squared error.
+        :rtype: float
+        """
         obs, pred = np.asarray(observed, dtype=float), np.asarray(predicted, dtype=float)
         if obs.shape != pred.shape or obs.shape != self.weights.shape:
             raise ValueError("Observation, prediction and weight shapes must match")

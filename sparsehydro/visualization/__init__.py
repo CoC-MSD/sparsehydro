@@ -113,7 +113,15 @@ except ImportError:
         raise ImportError("plotly is required for plot_calibration_dashboard. Install with: pip install plotly")
 
     def build_dashboard(*args, **kwargs):  # type: ignore[misc]
-        """Raise the optional-dependency error for experiment dashboards."""
+        """Raise the optional-dependency error for experiment dashboards.
+
+        :param args: Positional arguments forwarded to the underlying implementation.
+        :type args: tuple
+        :param kwargs: Keyword options forwarded to the underlying implementation.
+        :type kwargs: dict
+        :returns: Path to the generated dashboard.
+        :rtype: pathlib.Path
+        """
         raise ImportError("plotly is required for build_dashboard. Install with: pip install plotly")
 
     def plot_rainfall_flow_with_events(*args, **kwargs):  # type: ignore[misc]
@@ -210,18 +218,42 @@ __all__ = [
 ]
 
 def msdgc_event_diagnostics(*args, **kwargs):
-    """Compute MSDGC event peaks and moving-window volumes; see :mod:`.msdgc`."""
-    from .msdgc import event_diagnostics
+    """Compute MSDGC event peaks and moving-window volumes; see :mod:`.one_one_plots`.
+
+    :param args: Positional arguments forwarded to the underlying implementation.
+    :type args: tuple
+    :param kwargs: Keyword options forwarded to the underlying implementation.
+    :type kwargs: dict
+    :returns: Event diagnostics; see :func:`.one_one_plots.event_diagnostics`.
+    :rtype: pandas.DataFrame
+    """
+    from .one_one_plots import event_diagnostics
     return event_diagnostics(*args, **kwargs)
 
 
 def plot_msdgc_events(*args, **kwargs):
-    """Plot equal-scale MSDGC event agreement panels; see :mod:`.msdgc`."""
-    from .msdgc import make_figure
+    """Plot equal-scale MSDGC event agreement panels; see :mod:`.one_one_plots`.
+
+    :param args: Positional arguments forwarded to the underlying implementation.
+    :type args: tuple
+    :param kwargs: Keyword options forwarded to the underlying implementation.
+    :type kwargs: dict
+    :returns: Event agreement panels; see :func:`.one_one_plots.make_figure`.
+    :rtype: plotly.graph_objects.Figure
+    """
+    from .one_one_plots import make_figure
     return make_figure(*args, **kwargs)
 
 
 def summarize_msdgc_events(*args, **kwargs):
-    """Summarize calibration/validation agreement; see :mod:`.msdgc`."""
-    from .msdgc import summarize
+    """Summarize calibration/validation agreement; see :mod:`.one_one_plots`.
+
+    :param args: Positional arguments forwarded to the underlying implementation.
+    :type args: tuple
+    :param kwargs: Keyword options forwarded to the underlying implementation.
+    :type kwargs: dict
+    :returns: Split summaries; see :func:`.one_one_plots.summarize`.
+    :rtype: pandas.DataFrame
+    """
+    from .one_one_plots import summarize
     return summarize(*args, **kwargs)

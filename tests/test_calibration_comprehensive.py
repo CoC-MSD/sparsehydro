@@ -574,6 +574,7 @@ class TestPlatypusSolverCore(unittest.TestCase):
         self.assertGreater(len(r1.history), len(r5.history))
 
     def test_progress_prints_each_iteration_by_default(self):
+        """Verify progress prints each iteration by default."""
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             result = self._solve(self.platypus.NSGAII, n_evals=60, population_size=20)
@@ -584,6 +585,7 @@ class TestPlatypusSolverCore(unittest.TestCase):
         self.assertEqual(len(lines) - 2, len(result.history))
 
     def test_verbose_false_suppresses_progress(self):
+        """Verify verbose false suppresses progress."""
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self._solve(
@@ -592,6 +594,7 @@ class TestPlatypusSolverCore(unittest.TestCase):
         self.assertEqual(output.getvalue(), "")
 
     def test_callback_receives_standard_progress_fields(self):
+        """Verify callback receives standard progress fields."""
         events = []
         self._solve(
             self.platypus.NSGAII, n_evals=60, population_size=20,
@@ -779,6 +782,7 @@ class TestNSGAIISolverAdditional(unittest.TestCase):
             self.assertIn(col, df.columns)
 
     def test_callback_receives_standard_progress_fields(self):
+        """Verify callback receives standard progress fields."""
         events = []
         self.Solver(
             pop_size=10, n_gen=2, seed=0, callback=events.append, verbose=False
@@ -811,12 +815,14 @@ class TestScipySolverAdditional(unittest.TestCase):
         self.assertLess(result.pareto_F[0, 1], 0.0)
 
     def test_local_method_uses_standard_iteration_history(self):
+        """Verify local method uses standard iteration history."""
         result = self.Solver(method="L-BFGS-B", objective_index=0, maxiter=50).solve(
             self.problem
         )
         self.assertGreater(len(result.history), 0)
 
     def test_callback_receives_standard_progress_fields(self):
+        """Verify callback receives standard progress fields."""
         events = []
         self.Solver(
             method="differential_evolution", maxiter=2, seed=0,

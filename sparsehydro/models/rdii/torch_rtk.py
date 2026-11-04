@@ -29,16 +29,37 @@ class TorchRTKModel(RDIIModel, ITorchModel):
 
     def __init__(self, ia_model=None, uh_components=None, units="imperial", *,
                  device="cpu", dtype=torch.float64):
+        """Initialize the configuration and runtime state.
+
+        :param ia_model: Initial-abstraction model; None uses constant recovery with kT=0.
+        :type ia_model: IAModel or None
+        :param uh_components: RTK triangular components; None uses the standard RDII components.
+        :type uh_components: list[RTKTriangle] or None
+        :param units: Unit system, imperial or metric.
+        :type units: str
+        :param device: Torch device used for tensor evaluation.
+        :type device: str or torch.device
+        :param dtype: Torch floating-point dtype used for tensor evaluation.
+        :type dtype: torch.dtype
+        """
         super().__init__(ia_model if ia_model is not None else IAModel(kT=0, units=units),
                          uh_components, units)
         self.device, self.dtype = torch.device(device), dtype
 
     def initialize(self):
+        """Register model parameters and outputs and initialize lifecycle state."""
         super().initialize()
         for name in ["ia_kT", "ia_theta", "ia_T_ref", "ia_T_freeze"]:
             self.get_scalar_parameter(name).calibrate = False
 
     def prepare(self, data, **kwargs):
+        """Validate forcing data and cache tensors for model evaluation.
+
+        :param data: Forcing DataFrame containing datetime and required input columns.
+        :type data: pandas.DataFrame
+        :param kwargs: Keyword options forwarded to the underlying implementation.
+        :type kwargs: dict
+        """
         if type(self._ia_model) is not IAModel:
             raise ValueError("TorchRTKModel requires the original IAModel implementation")
         super().prepare(data, **kwargs)
@@ -77,6 +98,7 @@ class TorchRTKModel(RDIIModel, ITorchModel):
             raise ValueError("Frozen recovery is outside the notebook configuration")
 
     def _sync_tensor_parameters(self):
+        """Synchronize registry edits with tensor caches and check support bounds."""
         if self._prepared_df is None:
             raise RuntimeError("Call prepare(data) before prediction or tensor evaluation")
         self._check_configuration()
@@ -92,9 +114,25 @@ class TorchRTKModel(RDIIModel, ITorchModel):
                     self._fixed_kernel = None
 
     def tensor(self, values):
+        """Convert values to the configured Torch device and dtype.
+
+        :param values: Values to convert or inspect.
+        :type values: array-like
+        :returns: Values on the configured device with the configured dtype.
+        :rtype: torch.Tensor
+        """
         return torch.as_tensor(values, device=self.device, dtype=self.dtype)
 
     def _triangle_kernels(self, T, K):
+        """Integrate triangular responses over each reporting interval.
+
+        :param T: Component times to peak in hours, shaped (trials, components, 1).
+        :type T: torch.Tensor
+        :param K: Component recession ratios, shaped (trials, components, 1).
+        :type K: torch.Tensor
+        :returns: Interval-mean unit responses shaped (trials, components, time).
+        :rtype: torch.Tensor
+        """
         base = T * (1 + K)
         t = self._edges[None, None, :].minimum(base)
         cdf = torch.where(t <= T, t.square() / (T * base),
@@ -102,7 +140,15 @@ class TorchRTKModel(RDIIModel, ITorchModel):
         return cdf.diff(dim=-1) / self._dt_hours
 
     def tensor_constraints(self, x, names):
-        """Batched counterparts of RDIIModel.inequality_constraints()."""
+        """Batched counterparts of RDIIModel.inequality_constraints().
+
+        :param x: Physical parameter candidates in the order given by names.
+        :type x: torch.Tensor
+        :param names: Ordered names corresponding to the last parameter axis.
+        :type names: Sequence[str]
+        :returns: Inequality residuals shaped (trials, 2), feasible when nonpositive.
+        :rtype: torch.Tensor
+        """
         self._sync_tensor_parameters()
         p = {n: v.expand(len(x)) for n, v in self._constant_parameters.items()}
         p.update(zip(names, x.unbind(-1)))
@@ -111,7 +157,17 @@ class TorchRTKModel(RDIIModel, ITorchModel):
                             p["ia_T_freeze"] - p["ia_T_ref"]), dim=1)
 
     def forward(self, x, names, return_excess=False):
-        """Return [trial, time] flow, preserving gradients with respect to x."""
+        """Return [trial, time] flow, preserving gradients with respect to x.
+
+        :param x: Physical parameter candidates in the order given by names.
+        :type x: torch.Tensor
+        :param names: Ordered names corresponding to the last parameter axis.
+        :type names: Sequence[str]
+        :param return_excess: Whether to also return excess rainfall in input depth units.
+        :type return_excess: bool
+        :returns: Flow shaped (trials, time); optionally paired with excess rainfall.
+        :rtype: torch.Tensor or tuple[torch.Tensor, torch.Tensor]
+        """
         self._sync_tensor_parameters()
         if {"ia_kT", "ia_T_freeze"}.intersection(names):
             raise ValueError("ia_kT and ia_T_freeze are fixed configuration, not tensor inputs")
@@ -153,6 +209,11 @@ class TorchRTKModel(RDIIModel, ITorchModel):
         return (flow, forcing) if return_excess else flow
 
     def predict(self):
+        """Predict flow from the current registered parameter values.
+
+        :returns: Timestamped flow predictions and model-specific output fields.
+        :rtype: pandas.DataFrame
+        """
         names = [n for n in self.scalar_parameter_names if n not in {"ia_kT", "ia_T_freeze"}]
         with torch.no_grad():
             flow, excess = self.forward(self.tensor([self.get_scalar_parameter(n).value for n in names]),
@@ -165,6 +226,7 @@ class TorchRTKModel(RDIIModel, ITorchModel):
                              self._excess_col: excess})
 
     def finalize(self):
+        """Release prepared data and tensor caches and finalize the model."""
         super().finalize()
         for name in ["_wet", "_rain", "_dry", "_edges", "_constant_parameters", "_fixed_kernel"]:
             setattr(self, name, None)

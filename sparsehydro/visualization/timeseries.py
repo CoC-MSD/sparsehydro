@@ -81,6 +81,8 @@ try:
                 y=rainfall_mm,
                 name=rainfall_label,
                 marker_color="steelblue",
+                # Keep subpixel rainfall bars visible without resampling.
+                marker_line=dict(color="steelblue", width=1),
                 opacity=0.7,
             ),
             row=1,
@@ -416,7 +418,6 @@ try:
             self._parallel_fig: go.Figure | None = None
 
         def initialize(self) -> None:
-            """Advance to INITIALIZED."""
             self._state = ModelState.INITIALIZED
 
         def validate(self) -> bool:
@@ -896,6 +897,8 @@ try:
                         y=df[col],
                         name=label,
                         marker_color="steelblue",
+                        # Keep subpixel rainfall bars visible without resampling.
+                        marker_line=dict(color="steelblue", width=1),
                         opacity=0.7,
                     ),
                     row=i, col=1,
@@ -1045,6 +1048,8 @@ try:
                     y=np.asarray(rainfall_mm, dtype=float),
                     name=rainfall_label,
                     marker_color="steelblue",
+                    # Keep subpixel rainfall bars visible without resampling.
+                    marker_line=dict(color="steelblue", width=1),
                     opacity=0.7,
                 ),
                 row=1, col=1,
@@ -1222,6 +1227,8 @@ try:
                     y=np.asarray(rainfall, dtype=float),
                     name=rainfall_label,
                     marker_color="steelblue",
+                    # Keep subpixel rainfall bars visible without resampling.
+                    marker_line=dict(color="steelblue", width=1),
                     opacity=0.7,
                     showlegend=False,
                 ),
@@ -1424,6 +1431,8 @@ try:
                     y=np.asarray(rainfall, dtype=float),
                     name=rainfall_label,
                     marker_color="steelblue",
+                    # Keep subpixel rainfall bars visible without resampling.
+                    marker_line=dict(color="steelblue", width=1),
                     opacity=0.7,
                     showlegend=False,
                 ),

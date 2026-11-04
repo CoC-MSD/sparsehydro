@@ -122,7 +122,11 @@ class ProgressCallback:
 
     @property
     def stop_requested(self) -> bool:
-        """Whether the wrapped callback requested graceful termination."""
+        """Whether the wrapped callback requested graceful termination.
+
+        :returns: Whether the wrapped callback requested termination.
+        :rtype: bool
+        """
         return bool(getattr(self.callback, "stop_requested", False))
 
     def __call__(self, info: dict) -> None:

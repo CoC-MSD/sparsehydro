@@ -158,6 +158,7 @@ class TestPlotTimeseries:
         assert len(fig.data) == 2
 
     def test_long_rainfall_is_visible_at_full_zoom(self):
+        """Verify long rainfall is visible at full zoom."""
         from sparsehydro.visualization import plot_timeseries
 
         n = 10_000
@@ -167,9 +168,10 @@ class TestPlotTimeseries:
         fig = plot_timeseries(dt, rain, np.ones(n), np.ones(n))
 
         displayed = np.asarray(fig.data[0].y, dtype=float)
-        assert len(displayed) <= 1000
-        assert displayed.sum() == pytest.approx(rain.sum())
-        assert displayed.max() > rain.max()
+        np.testing.assert_array_equal(displayed, rain)
+        np.testing.assert_array_equal(fig.data[0].x, dt.to_pydatetime())
+        assert fig.data[0].marker.line.width == 1
+        assert fig.data[0].marker.line.color == fig.data[0].marker.color
 
     def test_artifact(self, synthetic_ts):
         from sparsehydro.visualization import plot_timeseries
@@ -604,6 +606,11 @@ class TestPlotCalibrationDashboard:
         assert isinstance(fig, go.Figure)
 
     def test_single_objective_result(self, tmp_path):
+        """Verify single objective result.
+
+        :param tmp_path: Test configuration for this case.
+        :type tmp_path: pathlib.Path
+        """
         from sparsehydro.visualization import plot_calibration_dashboard
 
         out = tmp_path / "single_objective_dashboard.html"

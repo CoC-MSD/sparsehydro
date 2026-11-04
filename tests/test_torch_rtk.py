@@ -10,6 +10,19 @@ from sparsehydro.models.rdii.torch_rtk import TorchRTKModel
 
 
 def models(rain, units="imperial", dt=0.25, components=3, device="cpu"):
+    """Prepare reference and tensor RTK models with identical forcing and physics.
+
+    :param rain: Test configuration for this case.
+    :type rain: array-like
+    :param units: Unit system, imperial or metric.
+    :type units: str
+    :param dt: Test configuration for this case.
+    :type dt: float
+    :param components: Test configuration for this case.
+    :type components: int
+    :param device: Torch device used for tensor evaluation.
+    :type device: str or torch.device
+    """
     from sparsehydro.models.rdii import RTKTriangle
 
     data = pd.DataFrame({"datetime": pd.date_range("2020", periods=len(rain), freq=pd.Timedelta(hours=dt)),
@@ -31,6 +44,11 @@ def models(rain, units="imperial", dt=0.25, components=3, device="cpu"):
 @pytest.mark.parametrize("rain", [np.zeros(32), np.full(32, 0.02),
     np.random.default_rng(42).choice([0, 0.01, 0.2], 128)])
 def test_parity(rain):
+    """Verify parity.
+
+    :param rain: Test configuration for this case.
+    :type rain: array-like
+    """
     reference, tensor = models(rain)
     expected, actual = reference.predict(), tensor.predict()
     assert list(actual.columns) == list(expected.columns)
@@ -38,6 +56,7 @@ def test_parity(rain):
 
 
 def test_gradients_and_batch_independence():
+    """Verify gradients and batch independence."""
     _, m = models([0, 0.02, 0.1, 0, 0, 0.05] * 8)
     names = ["ia_max", "ia_k0", "ia_k_dep", "uh1_T", "uh1_K", "R_1"]
     x = m.tensor([[m.get_scalar_parameter(n).value for n in names]]).requires_grad_()
@@ -48,6 +67,7 @@ def test_gradients_and_batch_independence():
 
 
 def test_reject_unsupported_recovery():
+    """Verify reject unsupported recovery."""
     m = TorchRTKModel(ia_model=IAModel(kT=0.1))
     m.initialize()
     with pytest.raises(ValueError, match="ia_kT"):
@@ -56,6 +76,7 @@ def test_reject_unsupported_recovery():
 
 
 def test_adam_recovers_known_runoff_with_mask():
+    """Verify adam recovers known runoff with mask."""
     from sparsehydro.calibration import CalibrationProblem, MSE
     from sparsehydro.calibration.solvers.adam import AdamSolver
 
@@ -76,6 +97,7 @@ def test_adam_recovers_known_runoff_with_mask():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_cuda_graph_matches_eager_updates():
+    """Verify cuda graph matches eager updates."""
     from sparsehydro.calibration import CalibrationProblem, MSE
     from sparsehydro.calibration.solvers.adam import AdamSolver
 
@@ -103,6 +125,17 @@ DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 @pytest.mark.parametrize("dt", [0.1, 0.25, 2.0])
 @pytest.mark.parametrize("components", [1, 3, 5])
 def test_equivalence_across_units_steps_and_components(device, units, dt, components):
+    """Verify equivalence across units steps and components.
+
+    :param device: Torch device used for tensor evaluation.
+    :type device: str or torch.device
+    :param units: Unit system, imperial or metric.
+    :type units: str
+    :param dt: Test configuration for this case.
+    :type dt: float
+    :param components: Test configuration for this case.
+    :type components: int
+    """
     rain = np.random.default_rng(123).choice([0, 0.0001, 0.03, 0.5, 2], 513)
     rain[:7], rain[200:400] = 0, 0
     if units == "metric":
@@ -115,6 +148,11 @@ def test_equivalence_across_units_steps_and_components(device, units, dt, compon
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_exact_wet_step_branches(device):
+    """Verify exact wet step branches.
+
+    :param device: Torch device used for tensor evaluation.
+    :type device: str or torch.device
+    """
     from sparsehydro.models.rdii.initial_abstraction import _wet_step_excess
 
     _, m = models([0.1, 0, 0, 0], device=device)
@@ -133,6 +171,17 @@ def test_exact_wet_step_branches(device):
 @pytest.mark.parametrize("dt", [0.1, 0.25, 2.0])
 @pytest.mark.parametrize("T,K", [(0.1, 1.001), (0.37, 10), (12.718, 1.001), (12.718, 10)])
 def test_interval_triangle_integral_and_unit_mass(device, dt, T, K):
+    """Verify interval triangle integral and unit mass.
+
+    :param device: Torch device used for tensor evaluation.
+    :type device: str or torch.device
+    :param dt: Test configuration for this case.
+    :type dt: float
+    :param T: Time to peak in hours.
+    :type T: float
+    :param K: Recession-to-rise time ratio.
+    :type K: float
+    """
     n = int(np.ceil(T * (1 + K) / dt)) + 5
     reference, tensor = models(np.r_[0.5, np.zeros(n - 1)], dt=dt, components=1, device=device)
     for m in [reference, tensor]:
@@ -145,6 +194,7 @@ def test_interval_triangle_integral_and_unit_mass(device, dt, T, K):
 
 
 def test_registry_edits_reach_tensor_forward():
+    """Verify registry edits reach tensor forward."""
     reference, tensor = models([0.5, 0, 0.1, 0] * 32)
     for m in [reference, tensor]:
         m.get_scalar_parameter("ia_max").value = 0.8
@@ -157,6 +207,13 @@ def test_registry_edits_reach_tensor_forward():
 
 @pytest.mark.parametrize("name,value", [("ia_kT", 0.1), ("ia_T_freeze", 25)])
 def test_reject_unsupported_post_prepare_edits(name, value):
+    """Verify reject unsupported post prepare edits.
+
+    :param name: Name of the requested export or parameter.
+    :type name: str
+    :param value: Numeric value to format.
+    :type value: float
+    """
     _, tensor = models([0.1, 0, 0.5])
     tensor.get_scalar_parameter(name).value = value
     with pytest.raises(ValueError):
@@ -164,6 +221,7 @@ def test_reject_unsupported_post_prepare_edits(name, value):
 
 
 def test_reject_overriding_fixed_tensor_physics():
+    """Verify reject overriding fixed tensor physics."""
     _, tensor = models([0.1, 0, 0.5])
     with pytest.raises(ValueError, match="fixed configuration"):
         tensor.forward(tensor.tensor([[0.1]]), ["ia_kT"])
@@ -171,6 +229,11 @@ def test_reject_overriding_fixed_tensor_physics():
 
 @pytest.mark.parametrize("rain", [np.r_[10, np.zeros(8191), 0.1], np.ones(2048)])
 def test_state_scan_underflow_and_long_dry_gaps(rain):
+    """Verify state scan underflow and long dry gaps.
+
+    :param rain: Test configuration for this case.
+    :type rain: array-like
+    """
     reference, tensor = models(rain)
     for m in [reference, tensor]:
         m.apply_flat_parameter("ia_k_dep", 127)
@@ -179,6 +242,7 @@ def test_state_scan_underflow_and_long_dry_gaps(rain):
 
 
 def test_original_forcing_preprocessing_is_preserved():
+    """Verify original forcing preprocessing is preserved."""
     reference, tensor = models([0.1, 0, 0.5] * 16)
     data = reference._prepared_df.copy()
     data.loc[0, "rainfall_in"] = np.nan
@@ -191,6 +255,7 @@ def test_original_forcing_preprocessing_is_preserved():
 
 
 def test_support_bound_edits_require_repreparation():
+    """Verify support bound edits require repreparation."""
     _, tensor = models([0.1, 0, 0.5])
     tensor.get_scalar_parameter("uh1_T").upper_bound *= 2
     with pytest.raises(ValueError, match="support bounds changed"):
@@ -201,12 +266,19 @@ def test_support_bound_edits_require_repreparation():
 
 @pytest.mark.parametrize("custom", ["ia", "triangle"])
 def test_reject_custom_physics_instead_of_silently_ignoring_it(custom):
+    """Verify reject custom physics instead of silently ignoring it.
+
+    :param custom: Test configuration for this case.
+    :type custom: str
+    """
     from sparsehydro.models.rdii import RTKTriangle
 
     class CustomIA(IAModel):
+        """Custom physics implementation used to verify unsupported subclasses are rejected."""
         pass
 
     class CustomTriangle(RTKTriangle):
+        """Custom physics implementation used to verify unsupported subclasses are rejected."""
         pass
 
     m = TorchRTKModel(ia_model=(CustomIA if custom == "ia" else IAModel)(kT=0),
@@ -221,6 +293,11 @@ def test_reject_custom_physics_instead_of_silently_ignoring_it(custom):
 
 @pytest.mark.parametrize("units", ["imperial", "metric"])
 def test_public_model_defaults_registry_and_solver_exports(units):
+    """Verify public model defaults registry and solver exports.
+
+    :param units: Unit system, imperial or metric.
+    :type units: str
+    """
     from sparsehydro import registry
     from sparsehydro.models.rdii import TorchRTKModel as PublicModel
     from sparsehydro.calibration import AdamSolver

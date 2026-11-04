@@ -65,22 +65,14 @@ have a scaling ambiguity; fixing area can make capacity comparisons easier to
 interpret. More starts or triangles do not guarantee a global optimum or better
 held-out predictions.
 
-## Worked notebook and evidence
+## Runnable example
 
-- [RTK Torch notebook](../sparsehydro/notebooks/RTK_Torch.ipynb): public-model
-  usage, three/1,000-triangle comparisons, timing and interactive Plotly figures.
-- [Technical memo](../../torch_experiments/experiments/rtk_cuda/TECH_MEMO.md): concise measured results,
-  timing definitions and links to plots and raw measurements.
-- [Mathematical-equivalence audit](../../torch_experiments/experiments/rtk_cuda/EQUIVALENCE.md):
-  derivation and optimizer-free numerical checks.
+[RTK_Torch.ipynb](../sparsehydro/notebooks/RTK_Torch.ipynb) runs the complete workflow:
+load MU-UM-019 data, group nearby event windows, hold out 27 event IDs, explicitly
+initialize three triangles, fit with Adam, and plot held-out predictions. It also
+shows how to supply any positive number of triangles through `uh_components`.
+Run every cell; there is no saved-result replay or experiment-module dependency.
+The small fitting budget demonstrates usage rather than claiming convergence.
 
-The notebook replays saved results by default. Its optional calibration cell
-must be enabled explicitly before it launches a new long-running fit.
-
-The latest notebook repeat uses the LSTM's frozen **109 calibration / 27
-validation event IDs** for both three and 1,000 RTK triangles. It includes
-matched-event timing, throughput, learned responses and population telemetry.
-See the [current findings](../../torch_experiments/experiments/event_validation/FINDINGS.md) and
-[per-model split hashes](../../torch_experiments/experiments/event_validation/results/split_identity.csv).
-Prior notebooks/results are retained in the verified archive recorded by
-[ARCHIVE.json](../../torch_experiments/experiments/event_validation/ARCHIVE.json).
+[Archived notebooks](../experiments/notebooks/README.md) preserve the previous
+benchmark/report notebooks and their experiment-specific dependencies.
