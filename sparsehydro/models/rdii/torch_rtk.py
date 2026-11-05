@@ -28,7 +28,7 @@ class TorchRTKModel(RDIIModel, ITorchModel):
     model_name = "rtk-torch"
 
     def __init__(self, ia_model=None, uh_components=None, units="imperial", *,
-                 device="cpu", dtype=torch.float64):
+                 device="cuda", dtype=torch.float64):
         """Initialize the configuration and runtime state.
 
         :param ia_model: Initial-abstraction model; None uses constant recovery with kT=0.
@@ -83,6 +83,8 @@ class TorchRTKModel(RDIIModel, ITorchModel):
         self._fft_n = 1 << (self._n + self._kernel_n - 2).bit_length()
         self._parameter_values = {n: p.value for n, p in self._scalar_parameters.items()}
         self._constant_parameters = {n: self.tensor(v) for n, v in self._parameter_values.items()}
+        self._parameter_bounds = [(p.lower_bound, p.upper_bound) for p in self._scalar_parameters.values()]
+        self._lower, self._upper = self.tensor(self._parameter_bounds).unbind(1)
         self._shape_names = {f"uh{i}_{name}" for i in range(1, self.n_components + 1) for name in ("T", "K")}
         self._fixed_kernel = None
 
@@ -106,7 +108,12 @@ class TorchRTKModel(RDIIModel, ITorchModel):
                 self.get_scalar_parameter(f"uh{i}_K").upper_bound) != bounds
                for i, bounds in enumerate(self._kernel_bounds, 1)):
             raise ValueError("Triangle support bounds changed; call prepare(data) again")
-        for name, p in self._scalar_parameters.items():
+        for i, (name, p) in enumerate(self._scalar_parameters.items()):
+            bounds = p.lower_bound, p.upper_bound
+            if bounds != self._parameter_bounds[i]:
+                self._lower[i].fill_(bounds[0])
+                self._upper[i].fill_(bounds[1])
+                self._parameter_bounds[i] = bounds
             if p.value != self._parameter_values[name]:
                 self._constant_parameters[name].fill_(p.value)
                 self._parameter_values[name] = p.value
@@ -171,9 +178,18 @@ class TorchRTKModel(RDIIModel, ITorchModel):
         self._sync_tensor_parameters()
         if {"ia_kT", "ia_T_freeze"}.intersection(names):
             raise ValueError("ia_kT and ia_T_freeze are fixed configuration, not tensor inputs")
+        if not names or len(set(names)) != len(names) or set(names) - self._constant_parameters.keys():
+            raise ValueError("names must contain distinct registered parameter names")
         x = x.reshape(-1, len(names))
         params = {n: v.expand(len(x)) for n, v in self._constant_parameters.items()}
         params.update(zip(names, x.unbind(-1)))
+        values = torch.stack(list(params.values()), dim=1)
+        # Device-side assertion also works during CUDA graph capture/replay.
+        torch._assert_async((torch.isfinite(values) & (values >= self._lower) & (values <= self._upper)).all(),
+                            "RTK parameters must be finite and within registered bounds")
+        torch._assert_async((params["ia_k_dep"] > 0).all() &
+                            torch.stack([params[n] > 0 for n in self._shape_names]).all(),
+                            "ia_k_dep, T and K must be positive")
         if not len(self._wet):
             zero = x.sum(1, keepdim=True) * x.new_zeros((len(x), self._n))
             return (zero, zero) if return_excess else zero
@@ -228,5 +244,5 @@ class TorchRTKModel(RDIIModel, ITorchModel):
     def finalize(self):
         """Release prepared data and tensor caches and finalize the model."""
         super().finalize()
-        for name in ["_wet", "_rain", "_dry", "_edges", "_constant_parameters", "_fixed_kernel"]:
+        for name in ["_wet", "_rain", "_dry", "_edges", "_constant_parameters", "_fixed_kernel", "_lower", "_upper"]:
             setattr(self, name, None)

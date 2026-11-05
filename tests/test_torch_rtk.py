@@ -58,6 +58,7 @@ def test_parity(rain):
 def test_gradients_and_batch_independence():
     """Verify gradients and batch independence."""
     _, m = models([0, 0.02, 0.1, 0, 0, 0.05] * 8)
+    m.apply_flat_parameter("uh1_K", 1.5)  # Keep finite differences inside the bounds.
     names = ["ia_max", "ia_k0", "ia_k_dep", "uh1_T", "uh1_K", "R_1"]
     x = m.tensor([[m.get_scalar_parameter(n).value for n in names]]).requires_grad_()
     assert torch.autograd.gradcheck(lambda v: m.forward(v, names), (x,), atol=1e-5)
@@ -318,3 +319,66 @@ def test_public_model_defaults_registry_and_solver_exports(units):
     assert m._rain is None and m._constant_parameters is None
     with pytest.raises(RuntimeError, match="prepare"):
         m.predict()
+
+@pytest.mark.parametrize("name,value", [("ia_k_dep", 0), ("uh1_T", 0), ("uh1_K", 0),
+    ("uh1_T", 1000), ("uh1_K", 1000), ("R_1", -0.1),
+    ("ia_max", float("nan")), ("ia_k0", float("inf"))])
+@pytest.mark.parametrize("dry", [False, True])
+def test_invalid_tensor_parameters_are_rejected(name, value, dry):
+    _, model = models(np.zeros(8) if dry else [0.2] * 8)
+    with pytest.raises(RuntimeError, match="finite and within registered bounds"):
+        model.forward(model.tensor([[value]]), [name])
+    model.get_scalar_parameter(name).value = value
+    with pytest.raises(RuntimeError, match="finite and within registered bounds"):
+        model.predict()
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("units", ["imperial", "metric"])
+def test_random_parameter_batches_match_cpu_reference(device, units):
+    rng = np.random.default_rng(71)
+    rain = rng.choice([0, 0.02, 0.3], 256)
+    rain[64:180] = 0
+    reference, model = models(rain * (25.4 if units == "metric" else 1), units=units, device=device)
+    names = [n for n in model.scalar_parameter_names if n not in {"ia_kT", "ia_T_freeze"}]
+    lower, upper = np.array([(model.get_scalar_parameter(n).lower_bound,
+                             model.get_scalar_parameter(n).upper_bound) for n in names]).T
+    candidates = lower + (upper - lower) * rng.random((12, len(names)))
+    runoff = [names.index(f"R_{i}") for i in range(1, 4)]
+    candidates[:, runoff] /= np.maximum(1, candidates[:, runoff].sum(1, keepdims=True)) * 1.01
+    actual, excess = model.forward(model.tensor(candidates), names, return_excess=True)
+    for i, candidate in enumerate(candidates):
+        for name, value in zip(names, candidate):
+            reference.apply_flat_parameter(name, value)
+        expected = reference.predict()
+        np.testing.assert_allclose(actual[i].cpu(), expected.rdii_cfs, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(excess[i].cpu(), expected.iloc[:, -1], rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("feasible", [True, False])
+def test_adam_only_returns_feasible_checkpoints(feasible):
+    from sparsehydro.calibration import AdamSolver, CalibrationProblem, MSE
+
+    _, model = models([0.2] * 16)
+    for name in model.scalar_parameter_names:
+        model.get_scalar_parameter(name).calibrate = name.startswith("R_") if feasible else name == "R_1"
+    if not feasible:
+        for name in ["R_2", "R_3"]:
+            model.apply_flat_parameter(name, 0.7)
+    data = model._prepared_df.assign(observed=1e12)
+    problem = CalibrationProblem(model, data=data, objectives=[MSE()], column_map={
+        "observed": "observed", "predicted": "rdii_cfs"})
+    solver = AdamSolver(starts=16, steps=1, lr=1e-8)
+    if feasible:
+        result = solver.solve(problem)
+        assert (model.tensor_constraints(model.tensor(result.pareto_X), problem.param_names) <= 0).all()
+    else:
+        with pytest.raises(FloatingPointError, match="no finite feasible"):
+            solver.solve(problem)
+
+@pytest.mark.parametrize("name", ["ia_k_dep", "uh1_T", "uh1_K"])
+def test_singular_values_rejected_even_with_relaxed_bounds(name):
+    _, model = models([0.2] * 8)
+    model.get_scalar_parameter(name).lower_bound = 0
+    with pytest.raises(RuntimeError, match="must be positive"):
+        model.forward(model.tensor([[0.0]]), [name])

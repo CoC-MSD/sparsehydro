@@ -149,8 +149,10 @@ class AdamSolver(ISolver):
                 loss = loss.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
                 criterion = criterion.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
             if problem.n_ieq_constr:
-                penalty = 1e6 * model.tensor_constraints(x, names).clamp_min(0).square().sum(1)
+                constraints = model.tensor_constraints(x, names)
+                penalty = 1e6 * constraints.clamp_min(0).square().sum(1)
                 loss, criterion = loss + penalty, criterion + penalty
+                criterion = criterion.masked_fill((constraints > 0).any(1), float("inf"))
             with torch.no_grad():
                 index = criterion.argmin()
                 score = criterion.gather(0, index.reshape(1)).squeeze(0)
@@ -216,7 +218,7 @@ class AdamSolver(ISolver):
                           evaluated_updates=completed))
         best_x, best_f = best_x.cpu().numpy(), best_f.item()
         if not np.isfinite(best_f):
-            raise FloatingPointError("Adam found no finite objective values")
+            raise FloatingPointError("Adam found no finite feasible objective values")
         history.append(GenerationRecord(completed + 1, best_x[None], np.array([[best_f]]), 1))
         return CalibrationResult(history, best_x[None], np.array([[best_f]]), names,
                                  problem.objective_names, problem.minimize_flags,

@@ -29,6 +29,12 @@ interval-integrated triangle kernels and causal convolution retain the
 original equations. Change support bounds before preparation; re-prepare
 after subsequent support-bound edits.
 
+Like the CPU model, each prediction starts with fully recovered abstraction
+capacity (`ia_max`). Include antecedent rainfall in the prepared data to warm up
+that state before scoring. Numerical parity tests in `tests/test_torch_rtk.py`
+compare flow and rainfall excess against `RDIIModel` on CPU and CUDA, including
+random physical parameter batches. These tests do not establish EPA SWMM parity.
+
 ## Gradient calibration
 
 ```python
@@ -50,6 +56,14 @@ and returns `[population, time]` flow. Each row has independent parameters and
 Adam moments. The scalar registry supplies values, bounds and calibration
 flags. `AdamSolver` returns the ordinary `CalibrationResult`, so experiment
 scoring and parameter application use the existing interfaces.
+
+`forward` rejects nonfinite or out-of-bounds parameters, including registry
+values, before evaluating rainfall or triangle kernels. Depletion rates, T and K
+must remain positive even if metadata bounds are relaxed. Coupled inequalities
+remain available through `tensor_constraints`, following the CPU model's
+optimizer contract. Adam applies their penalties during optimization and retains
+only feasible checkpoints; it raises if none has a finite objective. Custom
+optimizers must apply these inequalities themselves.
 
 `initial_spread` optionally initializes additional starts near the default
 bounded coordinates. `selection_mask` optionally selects checkpoints using
