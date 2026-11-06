@@ -72,6 +72,17 @@ def test_functional_weights_match_native_and_gradients():
     torch.testing.assert_close(m.forward(torch.stack([x, x]), m._names), prediction.expand(2, -1))
 
 
+def test_gradient_windows_preserve_predictions_and_continuous_state():
+    full, chunked = model(), model(bptt_steps=7)
+    np.testing.assert_allclose(full.predict().rdii_cfs, chunked.predict().rdii_cfs, rtol=1e-12, atol=1e-12)
+    x = chunked.tensor(chunked.get_vector_parameter("weights").values).requires_grad_()
+    chunked.forward(x, chunked._names).sum().backward()
+    assert torch.isfinite(x.grad).all()
+    for value in [-1, 1.5]:
+        with pytest.raises(ValueError, match="bptt_steps"):
+            model(bptt_steps=value)
+
+
 def test_adam_clips_each_start_gradient(monkeypatch):
     m, df = model(), forcing()
     df["observed"] = 20.0

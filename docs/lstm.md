@@ -42,15 +42,20 @@ forget-gate bias starts at 3 and the output bias at -2.
 gradients reach supplied weights without mutating registry values. Each
 candidate is evaluated sequentially using PyTorch's recurrent kernels; this
 does not provide Torch RTK's parallel population implementation. Use one
-start per seeded LSTM run. CUDA graph capture is not used in the comparison.
+start per seeded LSTM run. The original comparison used eager updates;
+larger-network experiments also use the shared solver's CUDA graph replay.
 
 `AdamSolver` is shared with Torch RTK: bounded coordinates, objective masks,
 validation selection, callbacks and `CalibrationResult` all remain the same.
 An update consumes the full prepared sequence, so in this implementation one
-update is one full-batch epoch. There is no minibatch or truncated backprop.
+update is one full-batch epoch. There is no minibatching. `bptt_steps=0`
+backpropagates through the full record; positive values detach hidden/cell
+gradients at that interval while retaining continuous recurrent state and
+rainfall history. This changes the gradient horizon, not forecast memory.
 Validation points are excluded from the gradient loss. The callback exposes
 `training_score`, `validation_score`, best `selection_score` and
-`evaluated_updates`; epoch zero is the initial weights. A final callback
+`evaluated_updates`; eager runs include the initial weights at epoch zero.
+Captured runs start reporting after four counted warm-up/capture updates. A final callback
 scores the weights after the last update. Standard early stopping remains
 available through callbacks. Without a selection mask, `validation_score`
 is `None`; a training score is never presented as held-out validation.
@@ -73,8 +78,10 @@ pathways. It can represent different nonlinear responses, but more learned
 weights do not guarantee better future-event predictions. The [LSTM hello-world notebook](../sparsehydro/notebooks/LSTM.ipynb) loads data,
 explains storm grouping, reserves 27 event IDs, initializes the model, fits it,
 and plots held-out predictions using the same interface as Torch RTK. It extends fit-storm envelopes by 48 hours, stopping before the next storm,
-and trains a 128-unit network for up to 5,000 epochs with gradient norm clipping
-at 1.0. The existing `EarlyStopping` callback monitors validation RMSE with
+and trains an unweighted 256-unit network with `bptt_steps=1024` and optional
+CUDA graph replay for up to 5,000 epochs with gradient norm clipping at 1.0.
+`HIDDEN_SIZE`, `SAMPLE_WEIGHTING`, `BPTT_STEPS` and `CUDA_GRAPH` are explicit
+notebook settings. The existing `EarlyStopping` callback monitors validation RMSE with
 300-epoch patience and 0.001 CFS minimum improvement. Adam restores the best
 validation checkpoint; validation is development data rather than an untouched
 test set. Both calibration and validation RMSE are plotted every epoch. Run all

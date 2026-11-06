@@ -30,7 +30,7 @@ class LSTMModel(ITorchModel):
 
     def __init__(self, hidden_size=24, *, features=("rainfall_in",), input_scale=0.1,
                  output_scale=10.0, output_column="rdii_cfs", seed=42,
-                 device="cpu", dtype=torch.float32):
+                 device="cpu", dtype=torch.float32, bptt_steps=0):
         """Initialize the configuration and runtime state.
 
         :param hidden_size: Number of recurrent hidden units.
@@ -49,10 +49,16 @@ class LSTMModel(ITorchModel):
         :type device: str or torch.device
         :param dtype: Torch floating-point dtype used for tensor evaluation.
         :type dtype: torch.dtype
+        :param bptt_steps: Gradient window length; zero backpropagates through the full record.
+            Recurrent state remains continuous across windows.
+        :type bptt_steps: int
         """
         super().__init__()
         if hidden_size < 1 or not features or input_scale <= 0 or output_scale <= 0:
             raise ValueError("hidden_size, feature count and scales must be positive")
+        if not isinstance(bptt_steps, int) or bptt_steps < 0:
+            raise ValueError("bptt_steps must be a nonnegative integer")
+        self.bptt_steps = bptt_steps
         self.device, self.dtype = torch.device(device), dtype
         self.features, self.input_scale = tuple(features), input_scale
         self.output_scale, self.output_column = output_scale, output_column
@@ -143,7 +149,15 @@ class LSTMModel(ITorchModel):
             for prefix, name, shape, size in self._layout:
                 parameters[prefix][name] = row[offset:offset + size].view(shape)
                 offset += size
-            hidden, _ = functional_call(self.lstm, parameters["lstm"], (self._forcing,))
+            if self.bptt_steps:
+                chunks, state = [], None
+                for forcing in self._forcing.split(self.bptt_steps, dim=1):
+                    hidden, state = functional_call(self.lstm, parameters["lstm"], (forcing, state))
+                    chunks.append(hidden)
+                    state = tuple(value.detach() for value in state)
+                hidden = torch.cat(chunks, dim=1)
+            else:
+                hidden, _ = functional_call(self.lstm, parameters["lstm"], (self._forcing,))
             logits = functional_call(self.head, parameters["head"], (hidden,))
             flows.append(nn.functional.softplus(logits[0, :, 0]) * self.output_scale)
         return torch.stack(flows)

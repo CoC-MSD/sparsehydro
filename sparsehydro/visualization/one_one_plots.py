@@ -1,6 +1,6 @@
-"""Event one-to-one diagnostics using the supplied MSDGC Rev. 5.8 zone durations.
+"""Event one-to-one diagnostics using the MSDGC Rev. 5.8 zone durations.
 
-Confirmed by the supplied Volume II, pp. 70-71 excerpts (D in minutes):
+Confirmed by Volume II, pp. 70-71 excerpts (D in minutes):
     conveyance = min(30, max(15, D / 24))
     storage    = min(240, max(20, D / 4))   # MSDGC calls this zone Overflow
     treatment  = max(30, 0.75 * D)
