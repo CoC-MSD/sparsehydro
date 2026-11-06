@@ -30,7 +30,7 @@ import pandas as pd
 from scipy.signal import find_peaks, savgol_filter
 
 from ..filters import FilterResult, apply_savgol_filter, compute_thresholds
-from .splitting import group_storm_events
+from .splitting import group_storm_events, storm_tail_mask
 
 
 @dataclass
@@ -551,4 +551,6 @@ __all__ = [
     "detect_events",
     "events_to_dataframe",
     "load_events_from_csv",
+    "group_storm_events",
+    "storm_tail_mask",
 ]

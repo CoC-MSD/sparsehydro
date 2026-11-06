@@ -4,6 +4,29 @@ import numpy as np
 import pandas as pd
 
 
+def storm_tail_mask(timestamps, events, *, tail_hours=24, split="fit"):
+    """Select whole storm envelopes plus tails, stopping before the next storm.
+
+    Group/split events first. Original event IDs and holdout windows are unchanged;
+    tails never cross into another storm, regardless of its split. Missing data
+    and the end of the supplied timeline naturally truncate selection.
+    """
+    if not np.isfinite(tail_hours) or tail_hours < 0:
+        raise ValueError("tail_hours must be finite and nonnegative")
+    storms = events.groupby("storm_id").agg(start=("start", "min"), end=("end", "max"),
+                                           split=("split", "first"))
+    if events.groupby("storm_id").split.nunique().ne(1).any():
+        raise ValueError("Each storm must belong to one split")
+    storms = storms.sort_values("start")
+    times = pd.DatetimeIndex(timestamps)
+    mask = np.zeros(len(times), dtype=bool)
+    for row, next_start in zip(storms.itertuples(), storms.start.shift(-1)):
+        if row.split == split:
+            end = row.end + pd.Timedelta(hours=tail_hours)
+            mask |= (times >= row.start) & (times <= end) & (True if pd.isna(next_start) else times < next_start)
+    return mask
+
+
 def group_storm_events(events, *, gap_hours=24, validation_events=None, seed=20261102):
     """Group nearby event windows and optionally reserve an exact event count.
 

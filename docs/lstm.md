@@ -72,9 +72,14 @@ An LSTM learns gated storage and release behavior instead of explicit RTK
 pathways. It can represent different nonlinear responses, but more learned
 weights do not guarantee better future-event predictions. The [LSTM hello-world notebook](../sparsehydro/notebooks/LSTM.ipynb) loads data,
 explains storm grouping, reserves 27 event IDs, initializes the model, fits it,
-and plots held-out predictions using the same interface as Torch RTK. Its fixed
-budget selects on training loss only; validation observations are used solely
-for the final report. Run all cells to perform a fresh fit.
+and plots held-out predictions using the same interface as Torch RTK. It extends fit-storm envelopes by 48 hours, stopping before the next storm,
+and trains a 128-unit network for up to 5,000 epochs with gradient norm clipping
+at 1.0. The existing `EarlyStopping` callback monitors validation RMSE with
+300-epoch patience and 0.001 CFS minimum improvement. Adam restores the best
+validation checkpoint; validation is development data rather than an untouched
+test set. Both calibration and validation RMSE are plotted every epoch. Run all
+cells to perform a fresh fit. `storm_tail_mask` is model-independent and can
+apply the same windows to any hydrologic model.
 
 Previous comparison/report notebooks are preserved in the
 [experiment archive](../experiments/notebooks/README.md).

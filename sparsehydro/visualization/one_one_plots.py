@@ -44,7 +44,7 @@ DEFAULT_VALIDATION_EVENT_IDS: tuple[int, ...] = ()
 DEFAULT_CRITICAL_MONTHS: tuple[int, ...] = ()
 ZONES = ("conveyance", "storage", "treatment")
 PANELS = (
-    ("peak", "Peak flow (supplemental)", "CFS"),
+    ("peak", "Peak flow", "CFS"),
     ("conveyance", "Conveyance window volume", "MG"),
     ("storage", "Overflow / storage window volume", "MG"),
     ("treatment", "Treatment window volume", "MG"),
@@ -619,45 +619,28 @@ def make_figure(
                                f"Observed: %{{x:.6g}} {unit}<br>Modeled: %{{y:.6g}} {unit}"
                                + detail + "<extra></extra>"),
             ), row=row, col=col)
-        lines = []
-        for split in ("calibration", "validation"):
-            stats = summary.loc[summary["metric"].eq(metric) & summary["split"].eq(split)].iloc[0]
-            if split == "validation" and stats["n_total"] == 0:
-                continue
-            lines.append(
-                f"<b>{split.title()}: n={int(stats['n'])}/{int(stats['n_total'])}</b>"
-                f"<br>CCC={_fmt(stats['ccc'])}; slope(0)={_fmt(stats['slope_origin'])}"
-                f"<br>Pearson r<sup>2</sup>={_fmt(stats['pearson_r2'])}; bias={_fmt(stats['bias_pct'], 1)}%"
-            )
-        figure.add_annotation(x=0.03, y=0.98, xref=f"x{suffix} domain", yref=f"y{suffix} domain",
-                              text="<br>".join(lines), showarrow=False, xanchor="left", yanchor="top",
-                              align="left", font={"size": 11}, bgcolor="rgba(255,255,255,0.85)")
+        stats = summary.loc[summary["metric"].eq(metric) & summary["split"].eq("calibration")].iloc[0]
+        figure.add_annotation(
+            x=0.03, y=0.98, xref=f"x{suffix} domain", yref=f"y{suffix} domain",
+            text=(f"<b>Calibration: n={int(stats['n'])}/{int(stats['n_total'])}</b>"
+                  f"<br>CCC={_fmt(stats['ccc'])}; slope(0)={_fmt(stats['slope_origin'])}"
+                  f"<br>Pearson r<sup>2</sup>={_fmt(stats['pearson_r2'])}; bias={_fmt(stats['bias_pct'], 1)}%"),
+            showarrow=False, xanchor="left", yanchor="top", align="left",
+            font={"size": 11}, bgcolor="rgba(255,255,255,0.85)",
+        )
         figure.update_xaxes(range=[0, limit], title=f"Observed ({unit})", constrain="domain", row=row, col=col)
         figure.update_yaxes(range=[0, limit], title=f"Modeled ({unit})", scaleanchor=f"x{suffix}",
                             scaleratio=1, constrain="domain", row=row, col=col)
-    means = []
-    for split in ("calibration", "validation"):
-        score = summary.loc[summary["metric"].eq("cinci_score") & summary["split"].eq(split)].iloc[0]
-        if score["n_total"]:
-            means.append(f"{split.title()}: {_fmt(score['ccc'])} (n={int(score['n'])})")
+    score = summary.loc[summary["metric"].eq("cinci_score") & summary["split"].eq("calibration")].iloc[0]
+    mean = f"Calibration: {_fmt(score['ccc'])} (n={int(score['n'])})"
     bases = ", ".join(values.get("flow_basis", pd.Series(["unspecified"])).astype(str).unique())
-    flagged = int(values["qc_status"].ne("ok").sum()) if "qc_status" in values else 0
     figure.update_layout(
         title={"text": f"Event one-to-one agreement: {html.escape(experiment)}"
-                       f"<br><sup>Flow basis: {html.escape(bases)} | Mean zone CCC: {'; '.join(means)}</sup>",
+                       f"<br><sup>Flow basis: {html.escape(bases)} | Mean zone CCC: {mean}</sup>",
                "x": 0.5, "xanchor": "center", "y": 0.985},
         template="plotly_white", height=1120, width=1120, hovermode="closest",
         legend={"orientation": "h", "x": 0.5, "xanchor": "center", "y": -0.10, "yanchor": "top"},
-        margin={"l": 80, "r": 45, "t": 130, "b": 220},
-    )
-    figure.add_annotation(
-        x=0, y=-0.17, xref="paper", yref="paper", xanchor="left", yanchor="top", showarrow=False,
-        align="left", font={"size": 11},
-        text=("Zone panels use the same complete-event set; n = used / available. "
-              f"QC-flagged events: {flagged}. Native interval: {values.step_minutes.iloc[0]:g} min.<br>"
-              "slope(0) = through-origin fit; positive bias = overprediction. "
-              "Independent moving maxima do not score timing.<br>"
-              "MSDGC duration rules applied. Numerical conventions are explicit; no formal compliance determination."),
+        margin={"l": 80, "r": 45, "t": 130, "b": 120},
     )
     return figure
 

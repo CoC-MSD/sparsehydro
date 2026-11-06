@@ -4,9 +4,23 @@ import pytest
 import torch
 
 from sparsehydro.calibration import AdamSolver, CalibrationProblem, WeightedRMSE
-from sparsehydro.events import group_storm_events
+from sparsehydro.events import group_storm_events, storm_tail_mask
 from sparsehydro.models import LSTMModel
 from sparsehydro.models.rdii import TorchRTKModel
+
+
+def test_storm_tails_stop_before_held_out_storm_and_preserve_events():
+    times = pd.date_range("2020", periods=100, freq="h")
+    events = pd.DataFrame(dict(storm_id=[1, 1, 2, 3], split=["fit", "fit", "validation", "fit"],
+                              start=times[[2, 6, 15, 90]], end=times[[4, 8, 20, 95]]))
+    original = events.copy(deep=True)
+    mask = storm_tail_mask(times, events, tail_hours=24)
+    assert np.array_equal(np.flatnonzero(mask), np.r_[2:15, 90:100])
+    pd.testing.assert_frame_equal(events, original)
+    assert not storm_tail_mask(times, events, split="test").any()
+    for value in [-1, np.inf, np.nan]:
+        with pytest.raises(ValueError):
+            storm_tail_mask(times, events, tail_hours=value)
 
 
 def test_grouping_overlap_and_chained_nearby_events_stay_together():

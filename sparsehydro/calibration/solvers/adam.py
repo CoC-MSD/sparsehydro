@@ -22,7 +22,8 @@ class AdamSolver(ISolver):
     """
 
     def __init__(self, starts=32, steps=1000, lr=0.03, seed=42, capture=False,
-                 initial_spread=None, selection_mask=None, callback=None, record_frequency=25):
+                 initial_spread=None, selection_mask=None, callback=None, record_frequency=25,
+                 max_grad_norm=None):
         """Initialize the configuration and runtime state.
 
         :param starts: Number of independent parameter candidates optimized together.
@@ -43,10 +44,13 @@ class AdamSolver(ISolver):
         :type callback: Callable or None
         :param record_frequency: Optimizer iterations between history and progress records.
         :type record_frequency: int
+        :param max_grad_norm: Optional positive gradient norm limit in optimizer coordinates.
+        :type max_grad_norm: float or None
         """
         self.settings = dict(starts=starts, steps=steps, lr=lr, seed=seed, capture=capture,
                              initial_spread=initial_spread, selection_mask=selection_mask,
-                             callback=callback, record_frequency=record_frequency)
+                             callback=callback, record_frequency=record_frequency,
+                             max_grad_norm=max_grad_norm)
 
     def solve(self, problem, **kwargs):
         """Calibrate the model using the configured solver settings.
@@ -62,6 +66,9 @@ class AdamSolver(ISolver):
         starts, steps, lr, seed = (settings[n] for n in ("starts", "steps", "lr", "seed"))
         if starts < 1 or steps < 1 or lr <= 0:
             raise ValueError("starts, steps and lr must be positive")
+        max_grad_norm = settings["max_grad_norm"]
+        if max_grad_norm is not None and (not np.isfinite(max_grad_norm) or max_grad_norm <= 0):
+            raise ValueError("max_grad_norm must be finite and positive")
         if settings["initial_spread"] is not None and settings["initial_spread"] < 0:
             raise ValueError("initial_spread must be nonnegative")
         frequency = settings["record_frequency"]
@@ -170,6 +177,9 @@ class AdamSolver(ISolver):
             """Apply one Adam update to the bounded parameter coordinates."""
             optimizer.zero_grad(set_to_none=True)
             evaluate().sum().backward()
+            if max_grad_norm is not None:
+                norm = z.grad.norm(dim=1, keepdim=True).clamp_min(torch.finfo(z.dtype).tiny)
+                z.grad.mul_((max_grad_norm / norm).clamp_max(1))
             optimizer.step()
 
         start = 0

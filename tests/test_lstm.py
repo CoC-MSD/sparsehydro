@@ -72,6 +72,26 @@ def test_functional_weights_match_native_and_gradients():
     torch.testing.assert_close(m.forward(torch.stack([x, x]), m._names), prediction.expand(2, -1))
 
 
+def test_adam_clips_each_start_gradient(monkeypatch):
+    m, df = model(), forcing()
+    df["observed"] = 20.0
+    problem = CalibrationProblem(m, data=df, objectives=[RMSE()],
+        column_map={"observed": "observed", "predicted": "rdii_cfs"})
+    norms, step = [], torch.optim.Adam.step
+
+    def checked_step(optimizer, *args, **kwargs):
+        norms.extend(optimizer.param_groups[0]["params"][0].grad.norm(dim=1).tolist())
+        return step(optimizer, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.Adam, "step", checked_step)
+    result = AdamSolver(starts=2, steps=3, max_grad_norm=.001).solve(problem)
+    assert len(norms) == 6 and max(norms) <= .001001
+    assert np.isfinite(result.pareto_F).all()
+    for value in [0, -1, np.inf, np.nan]:
+        with pytest.raises(ValueError, match="max_grad_norm"):
+            AdamSolver(max_grad_norm=value).solve(problem)
+
+
 def test_same_adam_and_experiment_interface_ignores_unused_targets():
     """Verify same adam and experiment interface ignores unused targets."""
     df = forcing()
