@@ -2,7 +2,7 @@
 
 `LSTMModel` is a causal rainfall-to-flow neural model registered as `lstm`.
 It implements the same `IModel` lifecycle as RTK and inherits `ITorchModel`.
-One unidirectional `torch.nn.LSTM` layer feeds a linear head and softplus,
+Configurable unidirectional LSTM and dense layers feed a scalar head and softplus,
 which produces nonnegative flow. There is no observed-flow input, future
 forcing input, bidirectional recurrence or teacher forcing.
 
@@ -22,6 +22,34 @@ case = ExperimentCase(
 )
 runs = Experiment([case]).run(training_and_validation_data)
 ```
+
+Configure the network with an ordered list of single-entry dictionaries:
+
+```python
+model = LSTMModel(
+    layers=[{"LSTM": 24}, {"Dense": 16}, {"Dense": 8}],
+    dropout=0.1, device="cuda", bptt_steps=1024,
+)
+```
+
+Keys are case-insensitive. Repeated LSTM or Dense layers are supported; use
+a list because dictionary keys cannot repeat. A single mapping such as
+`{"lstm": 24, "dense": 16}` also works. Dense hidden layers use SiLU;
+the final one-unit linear/softplus output is automatic. An explicit final
+`{"Dense": 1}` denotes that same output. At least one LSTM is required.
+Dropout follows each hidden layer and is active **only during training**.
+It defaults to 10% for explicit layer configurations. Omitting `layers`
+retains the original `hidden_size` model, parameter order and zero dropout.
+Both options remain configurable; larger models are not assumed to be better.
+
+The shared Adam solver optimizes a stochastic training pass when dropout is
+enabled, but selects checkpoints and reports calibration/validation errors
+with dropout disabled. Prediction is deterministic and restores the caller's
+training/evaluation mode. Gradient clipping and validation early stopping
+remain solver/callback settings. Sample weighting remains an interchangeable
+objective: use `RMSE()` for unweighted fitting or
+`WeightedRMSE(1 + observed / mean_training_flow)` for magnitude weighting,
+with the reference mean estimated strictly on calibration timesteps.
 
 Prepare chronological, regularly spaced data containing `datetime` and
 `rainfall_in`. Default scaling divides rainfall by 0.1 and multiplies the
@@ -91,5 +119,6 @@ apply the same windows to any hydrologic model.
 Previous comparison/report notebooks are preserved in the
 [experiment archive](../experiments/notebooks/README.md).
 
-Implementation references: [PyTorch LSTM](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html)
+Implementation references: [PyTorch LSTM](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html),
+[Dropout](https://docs.pytorch.org/docs/stable/generated/torch.nn.Dropout.html),
 and [functional_call](https://docs.pytorch.org/docs/stable/generated/torch.func.functional_call.html).

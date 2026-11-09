@@ -83,6 +83,65 @@ def test_gradient_windows_preserve_predictions_and_continuous_state():
             model(bptt_steps=value)
 
 
+def test_layer_configuration_case_and_legacy_checkpoint_compatibility():
+    legacy = model()
+    configured = model(layers=[{"LsTm": 3}, {"DeNsE": 1}], dropout=0)
+    np.testing.assert_array_equal(legacy.get_vector_parameter("weights").values,
+                                  configured.get_vector_parameter("weights").values)
+    np.testing.assert_array_equal(legacy.predict().rdii_cfs, configured.predict().rdii_cfs)
+    assert model(layers={"lstm": 3, "DENSE": 2}).head.in_features == 2
+    for layers in [[], [{"Conv": 3}], [{"dense": 3}], [{"lstm": 0}], [{"lstm": 3, "dense": 2}], 3]:
+        with pytest.raises(ValueError):
+            model(layers=layers)
+
+
+def test_stacked_layers_are_causal_differentiable_and_predict_without_dropout():
+    m = model(layers=[{"Dense": 4}, {"LSTM": 5}, {"lstm": 3}, {"dense": 2}], bptt_steps=7)
+    x = m.tensor(m.get_vector_parameter("weights").values).requires_grad_()
+    first, second = m.forward(x, m._names), m.forward(x, m._names)
+    assert not torch.equal(first, second)
+    first.sum().backward()
+    assert torch.isfinite(x.grad).all() and x.grad.abs().sum() > 0
+    expected = m.predict().rdii_cfs.to_numpy()
+    np.testing.assert_array_equal(expected, m.predict().rdii_cfs)
+    assert m.training
+    changed = forcing()
+    changed.loc[24:, "rainfall_in"] += 1
+    m.prepare(changed)
+    np.testing.assert_array_equal(expected[:24], m.predict().rdii_cfs[:24])
+    for dropout in [-.1, 1, np.nan]:
+        with pytest.raises(ValueError, match="dropout"):
+            model(dropout=dropout)
+
+
+@pytest.mark.parametrize("capture", [False, True])
+def test_dropout_solver_reports_deterministic_scores_and_is_reproducible(capture):
+    if capture and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    m = model(layers=[{"lstm": 3}, {"dense": 2}], device="cuda" if capture else "cpu")
+    df = forcing().assign(observed=2, fit=np.arange(48) < 24, validation=np.arange(48) >= 32)
+    m.prepare(df)
+    problem = CalibrationProblem(m, data=df, objectives=[RMSE()],
+        column_map=dict(observed="observed", predicted="rdii_cfs", mask="fit"))
+    flags = []
+    hook = m.dropout.register_forward_hook(lambda layer, args, output: flags.append(layer.training))
+    solver = AdamSolver(starts=1, steps=8, capture=capture, selection_mask="validation", seed=7)
+    result = solver.solve(problem)
+    hook.remove()
+    assert True in flags and False in flags
+    m.get_vector_parameter("weights").update(values=result.pareto_X[0])
+    prediction = m.predict().rdii_cfs.to_numpy()
+    expected = np.sqrt(np.mean((prediction[df.fit] - 2)**2))
+    np.testing.assert_allclose(result.pareto_F[0, 0], expected, rtol=1e-5)
+    repeated = solver.solve(problem)
+    fresh = model(layers=[{"lstm": 3}, {"dense": 2}], device="cuda" if capture else "cpu")
+    fresh.get_vector_parameter("weights").update(values=result.pareto_X[0])
+    fresh.prepare(df)
+    comparison = solver.solve(CalibrationProblem(fresh, data=df, objectives=[RMSE()],
+        column_map=dict(observed="observed", predicted="rdii_cfs", mask="fit")))
+    np.testing.assert_allclose(repeated.pareto_X, comparison.pareto_X, rtol=1e-5, atol=1e-6)
+
+
 def test_adam_clips_each_start_gradient(monkeypatch):
     m, df = model(), forcing()
     df["observed"] = 20.0

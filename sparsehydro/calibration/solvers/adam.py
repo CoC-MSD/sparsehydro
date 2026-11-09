@@ -19,6 +19,8 @@ class AdamSolver(ISolver):
     objective values always describe the selected point on the training mask.
     ``callback`` receives standard solver progress every ``record_frequency``
     updates and may request early stopping through ``stop_requested``.
+    Dropout uses stochastic gradient passes and separate dropout-free checkpoint
+    scoring, so reported calibration/validation errors exclude dropout noise.
     """
 
     def __init__(self, starts=32, steps=1000, lr=0.03, seed=42, capture=False,
@@ -78,6 +80,9 @@ class AdamSolver(ISolver):
         if problem.objective_names not in (["rmse"], ["mse"], ["weighted_rmse"]):
             raise ValueError("AdamSolver supports a single RMSE, WeightedRMSE or MSE objective")
         model = problem._model
+        stochastic = any(isinstance(layer, torch.nn.Dropout) and layer.p > 0 for layer in model.modules())
+        if stochastic:
+            torch.manual_seed(seed)
         names = problem.param_names
         if not names:
             raise ValueError("AdamSolver requires at least one calibratable parameter")
@@ -145,7 +150,9 @@ class AdamSolver(ISolver):
             """
             x = lower + (upper - lower) * z.sigmoid()
             x = torch.where(logarithmic, torch.where(logarithmic, x, 0).exp(), x)
-            prediction = model.forward(x, names)
+            model.train(torch.is_grad_enabled() and not stochastic)
+            with torch.set_grad_enabled(torch.is_grad_enabled() and not stochastic):
+                prediction = model.forward(x, names)
             error = (prediction[:, mask] - observed).square()
             loss = error.mean(1) if fit_weights is None else (error * fit_weights).sum(1)
             criterion = loss
@@ -171,6 +178,15 @@ class AdamSolver(ISolver):
                 if progress is not None:
                     current_f.copy_(loss.gather(0, index.reshape(1)).squeeze(0))
                     current_selection.copy_(score)
+            if stochastic and torch.is_grad_enabled():
+                # Optimize with dropout, but select and report deterministic errors.
+                model.train()
+                error = (model.forward(x, names)[:, mask] - observed).square()
+                loss = error.mean(1) if fit_weights is None else (error * fit_weights).sum(1)
+                if problem.objective_names != ["mse"]:
+                    loss = loss.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
+                if problem.n_ieq_constr:
+                    loss = loss + penalty
             return loss
 
         def update():
