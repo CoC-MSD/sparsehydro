@@ -51,6 +51,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+swmm = ["swmm-toolkit==0.17.0"]  # Optional EPA SWMM 5.2.4 parity oracle.
 docs = [
     "sphinx>=7.0",
     "pydata-sphinx-theme>=0.15",

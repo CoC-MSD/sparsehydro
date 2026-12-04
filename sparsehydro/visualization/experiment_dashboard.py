@@ -7,6 +7,7 @@ import re
 from html import escape
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -94,7 +95,7 @@ def _progress_plot(metrics: pd.DataFrame, progress_dir: Path) -> go.Figure:
     optimizer_dashes = {name: DASHES[index % len(DASHES)] for index, name in enumerate(optimizers)}
     for row in cases.itertuples(index=False):
         path = progress_dir / f"{_slug(row.hydrology, row.optimizer)}.html"
-        if not path.exists():
+        if not path.exists() and not path.with_suffix(".csv").exists():
             continue
         evaluations, rmse = _progress_series(path)
         figure.add_trace(go.Scatter(
@@ -131,17 +132,18 @@ def _rmse_plot(metrics: pd.DataFrame) -> go.Figure:
     :rtype: plotly.graph_objects.Figure
     """
     event_label = _event_label(_validation_events(metrics))
+    splits = ("calibration", "validation") if metrics.split.eq("validation").any() else ("calibration",)
     optimizers = metrics.optimizer.drop_duplicates().tolist()
     optimizer_colors = {
         name: COLORS[index % len(COLORS)] for index, name in enumerate(optimizers)
     }
     figure = make_subplots(
-        rows=1, cols=2,
+        rows=1, cols=len(splits),
         subplot_titles=("Calibration RMSE", f"Validation RMSE — {event_label}"),
         horizontal_spacing=0.12,
     )
     for optimizer in optimizers:
-        for col, split in enumerate(("calibration", "validation"), start=1):
+        for col, split in enumerate(splits, start=1):
             subset = metrics[metrics.split.eq(split) & metrics.optimizer.eq(optimizer)]
             figure.add_trace(go.Bar(
                 x=subset.hydrology, y=subset.rmse, name=optimizer,
@@ -154,7 +156,7 @@ def _rmse_plot(metrics: pd.DataFrame) -> go.Figure:
                     "Runtime: %{customdata[1]:.1f} s<extra></extra>"
                 ),
             ), row=1, col=col)
-    for col in (1, 2):
+    for col in range(1, len(splits) + 1):
         figure.update_yaxes(title="RMSE (CFS — lower is better)", rangemode="tozero", row=1, col=col)
         figure.update_xaxes(tickangle=-22, row=1, col=col)
     figure.update_layout(
@@ -215,6 +217,12 @@ def _metrics_table(metrics: pd.DataFrame) -> str:
     ]].rename(columns={
         "rmse": "val_rmse", "nash_sutcliffe": "val_nse", "kge": "val_kge",
     })
+    if val.empty:
+        return cal.drop(columns="experiment").sort_values("cal_rmse").rename(columns={
+            "hydrology": "Hydrologic model", "optimizer": "Optimizer",
+            "cal_rmse": "Calibration RMSE", "cal_nse": "Calibration NSE",
+            "cal_kge": "Calibration KGE", "evaluations": "Evaluations", "seconds": "Seconds",
+        }).to_html(index=False, float_format=lambda value: f"{value:.3f}")
     table = cal.merge(val, on="experiment").sort_values("val_rmse")
     rows = []
     for row in table.itertuples(index=False):
@@ -262,7 +270,111 @@ def _msdgc_table(path: Path) -> str:
     )
 
 
-def build_dashboard(output: Path) -> Path:
+def plot_period_unit_hydrographs(parameters: pd.DataFrame) -> go.Figure:
+    """Overlay the continuous sum of R-weighted RTK triangles for each period.
+
+    :param parameters: One row per pathway and period, with period, R, T
+        (hours), and K columns. Periods appear in input order.
+    :returns: Interactive unit hydrograph figure in inverse hours.
+    """
+    figure = go.Figure()
+    for period, rows in parameters.groupby("period", sort=False):
+        runoff, peak, ratio = rows[["R", "T", "K"]].to_numpy(dtype=float).T
+        base = peak * (1 + ratio)
+        knots = np.unique(np.r_[0, peak, base])
+        limbs = np.minimum(knots[:, None] / peak, (base - knots[:, None]) / (base - peak))
+        ordinate = (limbs.clip(0) * (2 * runoff / base)).sum(axis=1)
+        figure.add_scatter(x=knots, y=ordinate, mode="lines", name=str(period))
+    figure.update_layout(title="RTK unit hydrographs by period", xaxis_title="Hours",
+                         yaxis_title="Response (1/hr)", hovermode="x unified")
+    return figure
+
+
+def write_calibration_dashboard(
+    output, predictions, parameters, *, hydrology, optimizer, seconds, evaluations,
+    progress=None, objective="RMSE", unit_hydrographs=None, flow_basis=None,
+) -> Path:
+    """Export a fitted experiment using the standard dashboard layout.
+
+    :param output: Artifact directory.
+    :param predictions: Aligned datetime, rainfall_in, observed_cfs,
+        simulated_cfs, is_calibration, and is_validation columns. Optional
+        event_id identifies storm windows.
+    :param parameters: Fitted parameter table shown first.
+    :param hydrology: Model display name.
+    :param optimizer: Calibration method display name.
+    :param seconds: Calibration wall time.
+    :param evaluations: Number of candidates considered.
+    :param progress: Optional evaluations and rmse columns, where rmse holds
+        the best calibration objective at each checkpoint.
+    :param objective: Name of the calibration objective.
+    :param unit_hydrographs: Optional Plotly figure of fitted unit responses.
+    :param flow_basis: Optional event diagnostics flow basis, e.g. rdii.
+    :returns: Path to the HTML dashboard.
+    """
+    from ..calibration.objectives import KGE, NashSutcliffe, RMSE
+    from .one_one_plots import event_diagnostics, make_figure, summarize
+    from .timeseries import plot_timeseries
+
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    frame = predictions.copy()
+    frame["datetime"] = pd.to_datetime(frame.datetime)
+    frame.to_csv(output / "predictions.csv", index=False)
+    parameters.to_csv(output / "parameters.csv", index=False)
+    experiment = f"{hydrology} / {optimizer}"
+    events = (frame.loc[frame.is_validation, "event_id"].drop_duplicates().tolist()
+              if "event_id" in frame else [])
+    splits = {"calibration": frame.is_calibration}
+    if frame.is_validation.any():
+        splits["validation"] = frame.is_validation
+        splits.update({f"validation_{event}": frame.is_validation & frame.event_id.eq(event)
+                       for event in events})
+    rows = []
+    for split, mask in splits.items():
+        observed, simulated = frame.loc[mask, ["observed_cfs", "simulated_cfs"]].to_numpy().T
+        rows.append(dict(experiment=experiment, hydrology=hydrology, optimizer=optimizer,
+                         split=split, evaluations=evaluations, seconds=seconds, budget=evaluations,
+                         rmse=RMSE().evaluate(observed, simulated),
+                         nash_sutcliffe=NashSutcliffe().evaluate(observed, simulated),
+                         kge=KGE().evaluate(observed, simulated)))
+    pd.DataFrame(rows).to_csv(output / "metrics.csv", index=False)
+    if progress is not None:
+        directory = output / "progress"
+        directory.mkdir(exist_ok=True)
+        progress.to_csv(directory / f"{_slug(hydrology, optimizer)}.csv", index=False)
+    views = {"calibration": [("Full record", frame)]}
+    if "validation" in splits:
+        views["validation"] = [(f"Held-out event {event}", frame.loc[splits[f"validation_{event}"]])
+                               for event in events] or [("Held-out data", frame.loc[frame.is_validation])]
+    for split, panels in views.items():
+        html = []
+        for index, (title, part) in enumerate(panels):
+            figure = plot_timeseries(part.datetime, part.rainfall_in, part.observed_cfs,
+                                     part.simulated_cfs, title=title,
+                                     rainfall_label="Rainfall depth (in)", flow_label="Flow (CFS)")
+            html.append(figure.to_html(full_html=False, include_plotlyjs="cdn" if index == 0 else False))
+        (output / f"{split}_observed_vs_simulated.html").write_text("".join(html), encoding="utf-8")
+    if flow_basis is not None and "event_id" in frame and frame.event_id.gt(0).any():
+        step = frame.datetime.diff().dropna().dt.total_seconds()
+        if step.empty or not step.eq(step.iloc[0]).all() or step.iloc[0] <= 0:
+            raise ValueError("Event diagnostics require a regular increasing timestep")
+        diagnostics = event_diagnostics(frame.rename(columns={"simulated_cfs": experiment}),
+                                        experiment, validation_event_ids=tuple(events),
+                                        step_minutes=step.iloc[0] / 60, sample_kind="interval-start",
+                                        flow_basis=flow_basis, allow_coarse=True, on_invalid="flag")
+        directory = output / "msdgc"
+        directory.mkdir(exist_ok=True)
+        summary = summarize(diagnostics)
+        summary.loc[summary.split.eq("calibration")].to_csv(directory / "msdgc_agreement_summary.csv", index=False)
+        make_figure(diagnostics, experiment).write_html(
+            directory / f"msdgc_one_to_one_{_slug(hydrology, optimizer)}.html", include_plotlyjs="cdn")
+    return build_dashboard(output, show_parameters=True, objective=objective,
+                           unit_hydrographs=unit_hydrographs)
+
+
+def build_dashboard(output: Path, *, show_parameters: bool = False,
+                    objective: str = "RMSE", unit_hydrographs: go.Figure | None = None) -> Path:
     """Create an HTML dashboard from standardized experiment artifacts.
 
     The directory must contain ``metrics.csv`` and the comparison/progress
@@ -270,6 +382,9 @@ def build_dashboard(output: Path) -> Path:
 
     :param output: Experiment artifact directory and dashboard destination.
     :type output: pathlib.Path
+    :param show_parameters: Show parameters.csv before performance panels.
+    :param objective: Label for the calibration objective.
+    :param unit_hydrographs: Optional fitted unit hydrograph overlay.
     :returns: Path to the generated ``dashboard.html``.
     :rtype: pathlib.Path
     :raises FileNotFoundError: If the required metrics file is absent.
@@ -279,20 +394,50 @@ def build_dashboard(output: Path) -> Path:
     calibration = metrics[metrics.split.eq("calibration")]
     validation = metrics[metrics.split.eq("validation")]
     best_cal = calibration.loc[calibration.rmse.idxmin()]
-    best_val = validation.loc[validation.rmse.idxmin()]
-    optimizers = calibration.optimizer.drop_duplicates().tolist()
-    standard_optimizer = "DE" if "DE" in optimizers else optimizers[0]
-    standard_val = validation[validation.optimizer.eq(standard_optimizer)]
-    best_standard = standard_val.loc[standard_val.rmse.idxmin()]
     event_ids = _validation_events(metrics)
     event_label = _event_label(event_ids)
+    validation_label = validation_stats = hydrograph_selector = ""
+    if not validation.empty:
+        best_val = validation.loc[validation.rmse.idxmin()]
+        optimizers = validation.optimizer.drop_duplicates().tolist()
+        standard_optimizer = "DE" if "DE" in optimizers else optimizers[0]
+        standard_val = validation[validation.optimizer.eq(standard_optimizer)]
+        best_standard = standard_val.loc[standard_val.rmse.idxmin()]
+        validation_label = f" · validation {escape(event_label)}"
+        validation_stats = f"""
+<div class="stat"><div class="label">Best validation RMSE</div><div class="value">{best_val.rmse:.3f}</div><div class="detail">{escape(best_val.hydrology)} · {escape(best_val.optimizer)} · CFS</div></div>
+<div class="stat"><div class="label">Best {escape(standard_optimizer)} validation RMSE</div><div class="value">{best_standard.rmse:.3f}</div><div class="detail">{escape(best_standard.hydrology)} · CFS</div></div>"""
+        hydrograph_selector = f"""
+<div class="selector"><label for="hydrograph-select">View</label><select id="hydrograph-select"><option value="calibration_observed_vs_simulated.html">Calibration — full timeseries</option><option value="validation_observed_vs_simulated.html">Validation — {escape(event_label)}</option></select></div>"""
     budgets = sorted(calibration.budget.dropna().unique()) if "budget" in calibration else []
     budget_label = " / ".join(f"{int(value):,}" for value in budgets) or "Recorded"
     msdgc_path = output / "msdgc" / "msdgc_agreement_summary.csv"
     msdgc = pd.read_csv(msdgc_path) if msdgc_path.exists() else pd.DataFrame()
     best_cinci = None if msdgc.empty else msdgc[msdgc.metric.eq("cinci_score")].sort_values("ccc").iloc[-1]
 
-    progress = _plot_html(_progress_plot(metrics, output / "progress"), include_js=True)
+    progress_figure = _progress_plot(metrics, output / "progress")
+    progress_figure.update_yaxes(title=f"{objective} (CFS — lower is better)")
+    progress = _plot_html(progress_figure, include_js=True)
+    unit_panel = (f'<section class="panel" id="unit-hydrographs">{_plot_html(unit_hydrographs)}</section>'
+                  if unit_hydrographs is not None else "")
+    unit_link = '<a href="#unit-hydrographs">Unit hydrographs</a>' if unit_panel else ""
+    parameter_panel = ""
+    convergence_table = ""
+    if (output / "convergence.csv").exists():
+        convergence = pd.read_csv(output / "convergence.csv")
+        convergence.columns = [name.replace("_", " ").capitalize() for name in convergence]
+        convergence_table = (
+            '<h2>Convergence across seeds</h2><div class="table-wrap">'
+            + convergence.to_html(index=False, border=0, float_format=lambda value: f"{value:.5g}")
+            + "</div><p>Final-fifth gain measures late improvement, not global optimality.</p>"
+        )
+    if show_parameters:
+        parameters = pd.read_csv(output / "parameters.csv")
+        parameter_panel = (
+            '<section class="panel" id="parameters"><h2>Fitted parameters</h2><div class="table-wrap">'
+            + parameters.to_html(index=False, border=0, float_format=lambda value: f"{value:.6g}")
+            + "</div></section>"
+        )
     rmse = _plot_html(_rmse_plot(metrics))
     cinci_value = "—" if best_cinci is None else f"{best_cinci.ccc:.3f}"
     cinci_name = "Not generated" if best_cinci is None else best_cinci.experiment.split(" / ")[0]
@@ -334,19 +479,20 @@ iframe{{display:block;width:100%;height:900px;border:0;background:white;border-r
 @media(max-width:900px){{.stats{{grid-template-columns:repeat(2,1fr)}}header{{display:block}}.nav{{margin-top:14px}}.shell{{padding:18px}}}}
 @media(max-width:520px){{.stats{{grid-template-columns:1fr}}}}
 </style></head><body><div class="shell">
-<header><div><h1>SparseHydro experiment results</h1><p>{budget_label}-evaluation ceiling · RMSE calibration objective · validation {escape(event_label)}</p></div>
-<nav class="nav"><a href="#convergence">Convergence</a><a href="#performance">Performance</a><a href="#hydrographs">Hydrographs</a><a href="#events">Event agreement</a></nav></header>
+<header><div><h1>SparseHydro experiment results</h1><p>{budget_label}-evaluation ceiling · {escape(objective)} calibration objective{validation_label}</p></div>
+<nav class="nav"><a href="#convergence">Convergence</a><a href="#performance">Performance</a><a href="#hydrographs">Hydrographs</a>{unit_link}<a href="#events">Event agreement</a></nav></header>
+{parameter_panel}
 <section class="stats">
 <div class="stat"><div class="label">Best calibration RMSE</div><div class="value">{best_cal.rmse:.3f}</div><div class="detail">{escape(best_cal.hydrology)} · {escape(best_cal.optimizer)} · CFS</div></div>
-<div class="stat"><div class="label">Best validation RMSE</div><div class="value">{best_val.rmse:.3f}</div><div class="detail">{escape(best_val.hydrology)} · {escape(best_val.optimizer)} · CFS</div></div>
-<div class="stat"><div class="label">Best {escape(standard_optimizer)} validation RMSE</div><div class="value">{best_standard.rmse:.3f}</div><div class="detail">{escape(best_standard.hydrology)} · CFS</div></div>
+{validation_stats}
 <div class="stat"><div class="label">Best event-agreement score</div><div class="value">{cinci_value}</div><div class="detail">{escape(cinci_name)}</div></div>
 </section>
-<section class="panel" id="convergence">{progress}</section>
+<section class="panel" id="convergence">{progress}{convergence_table}</section>
+{unit_panel}
 <section class="panel" id="performance">{rmse}</section>
 <section class="panel"><h2>All experiment metrics</h2>{_metrics_table(metrics)}</section>
 <section class="panel" id="hydrographs"><h2>Observed versus simulated</h2>
-<div class="selector"><label for="hydrograph-select">View</label><select id="hydrograph-select"><option value="calibration_observed_vs_simulated.html">Calibration — full timeseries</option><option value="validation_observed_vs_simulated.html">Validation — {escape(event_label)}</option></select></div>
+{hydrograph_selector}
 <iframe id="hydrograph-frame" src="calibration_observed_vs_simulated.html" title="Observed versus simulated hydrograph"></iframe></section>
 <section class="panel" id="events"><h2>MSDGC event-volume agreement</h2>{_msdgc_table(msdgc_path)}
 {event_selector}
@@ -365,7 +511,7 @@ document.querySelectorAll('iframe:not(#event-frame)').forEach(frame => {{
   frame.addEventListener('load', resize);
   if (frame.contentDocument?.readyState === 'complete') resize();
 }});
-document.getElementById('hydrograph-select').addEventListener('change',e=>document.getElementById('hydrograph-frame').src=e.target.value);
+document.getElementById('hydrograph-select')?.addEventListener('change',e=>document.getElementById('hydrograph-frame').src=e.target.value);
 document.getElementById('event-select')?.addEventListener('change',e=>document.getElementById('event-frame').src='msdgc/msdgc_one_to_one_'+e.target.value+'.html');
 </script></body></html>"""
     path = output / "dashboard.html"

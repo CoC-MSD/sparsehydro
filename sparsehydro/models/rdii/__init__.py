@@ -17,6 +17,7 @@ Helpers
 from .initial_abstraction import IAModel
 from .rtk_triangle import RTKTriangle, RTKEnsembleModel, triangular_uh, default_rtk_params
 from .model import RDIIModel
+from .swmm_rtk import SWMMRTKModel, rtk_constraints
 
 __all__ = [
     "IAModel",
@@ -25,13 +26,16 @@ __all__ = [
     "triangular_uh",
     "default_rtk_params",
     "RDIIModel",
+    "SWMMRTKModel",
+    "rtk_constraints",
 ]
 
 
 try:
     from .torch_rtk import TorchRTKModel
+    from .swmm_torch_rtk import SWMMTorchRTKModel
 except ModuleNotFoundError as exc:
     if exc.name != "torch":
         raise
 else:
-    __all__.append("TorchRTKModel")
+    __all__.extend(["TorchRTKModel", "SWMMTorchRTKModel"])

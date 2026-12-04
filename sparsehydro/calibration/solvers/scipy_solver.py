@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 try:
     from scipy.optimize import differential_evolution  # type: ignore[import]
     from scipy.optimize import minimize as scipy_minimize  # type: ignore[import]
+    from scipy.optimize import NonlinearConstraint
 
     class ScipySolver(ISolver):
         """Single-objective SciPy calibration solver.
@@ -50,6 +51,9 @@ try:
         :type verbose: bool
         :param callback: Optional progress callback invoked once per iteration.
         :type callback: Callable or None
+        :param native_constraints: Use SciPy's feasibility-first differential evolution.
+            By default this mode stops after 200 generations without a 0.001
+            improvement in the best feasible score, starting at generation 299.
         :param kwargs: Additional keyword arguments forwarded to the underlying
             SciPy function.
         :type kwargs: Any
@@ -63,6 +67,7 @@ try:
             seed: int | None = 42,
             verbose: bool = True,
             callback=None,
+            native_constraints: bool = False,
             **kwargs,
         ) -> None:
             self.method = method
@@ -71,6 +76,7 @@ try:
             self.seed = seed
             self.verbose = verbose
             self.callback = callback
+            self.native_constraints = native_constraints
             self._kwargs = kwargs
 
         def solve(self, problem: "CalibrationProblem", **kwargs) -> CalibrationResult:
@@ -101,6 +107,8 @@ try:
             iteration = 0
             n_evals = 0
             progress = self._progress_callback(callback, verbose)
+            native = method == "differential_evolution" and self.native_constraints
+            penalty = 0.0 if native else 1e6
 
             def scalar_fn(x: np.ndarray) -> float:
                 """Evaluate the single objective for a SciPy parameter vector.
@@ -112,7 +120,7 @@ try:
                 """
                 nonlocal n_evals
                 n_evals += 1
-                return float(worker.evaluate(x)[obj_idx])
+                return float(worker.evaluate(x, penalty_weight=penalty)[obj_idx])
 
             def _callback(xk, *args):
                 """Record a SciPy iteration and honor a graceful stop request.
@@ -127,7 +135,7 @@ try:
                 nonlocal iteration
                 iteration += 1
                 x = np.asarray(getattr(xk, "x", xk), dtype=float)
-                F = worker.evaluate(x).reshape(1, -1)
+                F = worker.evaluate(x, penalty_weight=penalty).reshape(1, -1)
                 history.append(GenerationRecord(iteration, x.reshape(1, -1), F, 1))
                 progress({
                     "generation": iteration,
@@ -143,14 +151,59 @@ try:
 
             if method == "differential_evolution":
                 bounds = list(zip(xl.tolist(), xu.tolist()))
+                options = dict(self._kwargs)
+                de_callback = _callback
+                if native:
+                    names = worker.param_names
+
+                    def residuals(x):
+                        for name, value in zip(names, x):
+                            worker._model.apply_flat_parameter(name, float(value))
+                        return np.asarray(worker._model.inequality_constraints(), dtype=float)
+
+                    if worker.n_ieq_constr:
+                        options["constraints"] = NonlinearConstraint(residuals, -np.inf, 0)
+                    options.setdefault("tol", 0)
+                    options.setdefault("atol", -1)
+                    options.setdefault("polish", False)
+                    best, last_improvement = np.inf, 0
+
+                    def de_callback(intermediate_result):
+                        nonlocal best, last_improvement
+                        generation = intermediate_result.nit
+                        score = intermediate_result.fun
+                        x = intermediate_result.x.reshape(1, -1)
+                        F = np.full((1, problem.n_objectives), np.inf)
+                        if np.isfinite(score) and problem.n_objectives > 1:
+                            F = worker.evaluate(x[0], penalty_weight=0).reshape(1, -1)
+                        F[0, obj_idx] = score
+                        history.append(GenerationRecord(generation, x, F, 1))
+                        candidates = (generation + 1) * len(intermediate_result.population)
+                        if score <= best - 0.001 and np.isfinite(score):
+                            best, last_improvement = score, generation
+                        progress({
+                            "generation": generation, "n_evals": candidates, "n_pareto": 1,
+                            "pareto_F": F, "objective_names": problem.objective_names,
+                            "minimize_flags": problem.minimize_flags, "completed": generation,
+                            "total": maxiter,
+                        })
+                        return progress.stop_requested or (
+                            np.isfinite(score) and generation >= 299
+                            and generation - last_improvement >= 200
+                        )
+
                 res = differential_evolution(
                     scalar_fn,
                     bounds=bounds,
                     maxiter=maxiter,
                     seed=seed,
-                    callback=_callback,
-                    **self._kwargs,
+                    callback=de_callback,
+                    **options,
                 )
+                if native:
+                    if not np.isfinite(res.fun):
+                        raise RuntimeError("Differential evolution did not find a feasible fit")
+                    n_evals = (res.nit + 1) * len(res.population)
                 best_x = res.x
 
             else:
@@ -168,7 +221,7 @@ try:
                 )
                 best_x = res.x
 
-            pareto_F = worker.evaluate(best_x).reshape(1, -1)
+            pareto_F = worker.evaluate(best_x, penalty_weight=penalty).reshape(1, -1)
             return CalibrationResult(
                 history=history,
                 pareto_X=best_x.reshape(1, -1),

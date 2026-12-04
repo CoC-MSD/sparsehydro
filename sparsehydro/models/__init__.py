@@ -33,7 +33,8 @@ __all__ = [
 
 try:
     from .torch_model import ITorchModel
+    from .torch_ensemble import TorchEnsembleModel
     from .lstm import LSTMModel
-    __all__.append("LSTMModel")
+    __all__.extend(["LSTMModel", "TorchEnsembleModel"])
 except ImportError:  # pragma: no cover
     pass

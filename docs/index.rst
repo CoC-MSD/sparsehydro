@@ -253,6 +253,9 @@ drives the model and objectives on every evaluation.
    getting_started
    notebook_workflow
    rtk_torch
+   swmm_rtk
+   msdgc_rtk_requirements
+   swmm_torch_rtk
    lstm
    msdgc
    api

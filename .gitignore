@@ -12,6 +12,7 @@ build/
 
 # Virtual environments
 .cache/
+/local_experiments/
 .venv/
 venv/
 env/

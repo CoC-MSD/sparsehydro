@@ -25,7 +25,8 @@ class AdamSolver(ISolver):
 
     def __init__(self, starts=32, steps=1000, lr=0.03, seed=42, capture=False,
                  initial_spread=None, selection_mask=None, callback=None, record_frequency=25,
-                 max_grad_norm=None):
+                 max_grad_norm=None, surrogate=False, penalty_weight=1e6,
+                 constraint_scales=None):
         """Initialize the configuration and runtime state.
 
         :param starts: Number of independent parameter candidates optimized together.
@@ -48,11 +49,19 @@ class AdamSolver(ISolver):
         :type record_frequency: int
         :param max_grad_norm: Optional positive gradient norm limit in optimizer coordinates.
         :type max_grad_norm: float or None
+        :param surrogate: Train with model.training_forward and rank only exact,
+            feasible checkpoints using model.forward.
+        :type surrogate: bool
+        :param penalty_weight: Positive weight for squared constraint violations
+            in the training loss. Checkpoint acceptance is independent of it.
+        :param constraint_scales: Optional positive scales in constraint order,
+            used to normalize violations before squaring them.
         """
         self.settings = dict(starts=starts, steps=steps, lr=lr, seed=seed, capture=capture,
                              initial_spread=initial_spread, selection_mask=selection_mask,
                              callback=callback, record_frequency=record_frequency,
-                             max_grad_norm=max_grad_norm)
+                             max_grad_norm=max_grad_norm, surrogate=surrogate,
+                             penalty_weight=penalty_weight, constraint_scales=constraint_scales)
 
     def solve(self, problem, **kwargs):
         """Calibrate the model using the configured solver settings.
@@ -80,6 +89,21 @@ class AdamSolver(ISolver):
         if problem.objective_names not in (["rmse"], ["mse"], ["weighted_rmse"]):
             raise ValueError("AdamSolver supports a single RMSE, WeightedRMSE or MSE objective")
         model = problem._model
+        penalty_weight = settings["penalty_weight"]
+        if not np.isfinite(penalty_weight) or penalty_weight <= 0:
+            raise ValueError("penalty_weight must be finite and positive")
+        scales = settings["constraint_scales"]
+        if scales is not None:
+            scales = np.asarray(scales, dtype=float)
+            if (scales.shape != (problem.n_ieq_constr,) or not np.isfinite(scales).all()
+                    or (scales <= 0).any()):
+                raise ValueError("constraint_scales must contain one positive finite value per constraint")
+            scales = model.tensor(scales)
+        surrogate = settings["surrogate"]
+        if surrogate and not callable(getattr(model, "training_forward", None)):
+            raise ValueError("surrogate requires model.training_forward")
+        if surrogate and settings["capture"]:
+            raise ValueError("surrogate checkpointing does not support CUDA graph capture")
         stochastic = any(isinstance(layer, torch.nn.Dropout) and layer.p > 0 for layer in model.modules())
         if stochastic:
             torch.manual_seed(seed)
@@ -142,7 +166,7 @@ class AdamSolver(ISolver):
         best_x = torch.zeros_like(lower)
         current_f, current_selection = best_f.clone(), best_selection.clone()
 
-        def evaluate():
+        def evaluate(exact=False):
             """Score all starts and retain the best checkpoint without detaching gradients.
 
             :returns: Objective value for each candidate.
@@ -150,13 +174,15 @@ class AdamSolver(ISolver):
             """
             x = lower + (upper - lower) * z.sigmoid()
             x = torch.where(logarithmic, torch.where(logarithmic, x, 0).exp(), x)
-            model.train(torch.is_grad_enabled() and not stochastic)
-            with torch.set_grad_enabled(torch.is_grad_enabled() and not stochastic):
-                prediction = model.forward(x, names)
+            training_surrogate = surrogate and not exact
+            model.train(torch.is_grad_enabled() and (training_surrogate or not stochastic))
+            with torch.set_grad_enabled(torch.is_grad_enabled() and (training_surrogate or not stochastic)):
+                predict = model.training_forward if training_surrogate else model.forward
+                prediction = predict(x, names)
             error = (prediction[:, mask] - observed).square()
             loss = error.mean(1) if fit_weights is None else (error * fit_weights).sum(1)
             criterion = loss
-            if selection is not None:
+            if selection is not None and not training_surrogate:
                 error = (prediction[:, selection] - selection_observed).square()
                 criterion = error.mean(1) if selection_weights is None else (error * selection_weights).sum(1)
             if problem.objective_names != ["mse"]:
@@ -164,9 +190,16 @@ class AdamSolver(ISolver):
                 criterion = criterion.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
             if problem.n_ieq_constr:
                 constraints = model.tensor_constraints(x, names)
-                penalty = 1e6 * constraints.clamp_min(0).square().sum(1)
-                loss, criterion = loss + penalty, criterion + penalty
-                criterion = criterion.masked_fill((constraints > 0).any(1), float("inf"))
+                violation = constraints.clamp_min(0)
+                if scales is not None:
+                    violation = violation / scales
+                penalty = penalty_weight * violation.square().sum(1)
+                loss = loss + penalty
+            if training_surrogate:
+                return loss
+            if problem.n_ieq_constr:
+                criterion = criterion.masked_fill(
+                    ((constraints > 0) | ~torch.isfinite(constraints)).any(1), float("inf"))
             with torch.no_grad():
                 index = criterion.argmin()
                 score = criterion.gather(0, index.reshape(1)).squeeze(0)
@@ -212,6 +245,9 @@ class AdamSolver(ISolver):
             start = 4  # Warm-up and capture execute four real, counted updates.
         completed = start
         for step in range(start, steps):
+            if surrogate and step % frequency == 0:
+                with torch.no_grad():
+                    evaluate(exact=True)
             graph.replay() if capture else update()
             completed = step + 1
             if step % frequency == 0:
@@ -234,7 +270,7 @@ class AdamSolver(ISolver):
             del graph
             torch.cuda.empty_cache()
         with torch.no_grad():
-            evaluate()
+            evaluate(exact=True)
         if progress is not None and not progress.stop_requested:
             progress(dict(generation=completed + 1, n_evals=(completed + 1) * starts, n_pareto=1,
                           pareto_F=np.array([[best_f.item()]]), objective_names=problem.objective_names,
