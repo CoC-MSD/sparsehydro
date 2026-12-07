@@ -38,7 +38,7 @@ def rtk_constraints(R, T, K):
     return np.nextafter(left, np.inf) - right
 
 
-def peak_constraint(R, T, K, tolerance=0.10):
+def peak_constraint(R, T, K, tolerance=0.00):
     """Return the largest secondary prominence minus the allowed fraction.
 
     :param R: Runoff fractions.

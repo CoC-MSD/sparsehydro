@@ -271,22 +271,35 @@ def _msdgc_table(path: Path) -> str:
 
 
 def plot_period_unit_hydrographs(parameters: pd.DataFrame) -> go.Figure:
-    """Overlay the continuous sum of R-weighted RTK triangles for each period.
+    """Overlay R-weighted RTK triangles with a compressed axis after one hour.
 
     :param parameters: One row per pathway and period, with period, R, T
         (hours), and K columns. Periods appear in input order.
     :returns: Interactive unit hydrograph figure in inverse hours.
     """
     figure = go.Figure()
+    end = (parameters["T"] * (1 + parameters["K"])).max()
+    tail_scale = 2 / (end - 1) if end > 3 else 1
     for period, rows in parameters.groupby("period", sort=False):
         runoff, peak, ratio = rows[["R", "T", "K"]].to_numpy(dtype=float).T
         base = peak * (1 + ratio)
-        knots = np.unique(np.r_[0, peak, base])
-        limbs = np.minimum(knots[:, None] / peak, (base - knots[:, None]) / (base - peak))
+        times = np.unique(np.r_[0, min(1, base.max()), peak, base])
+        limbs = np.minimum(times[:, None] / peak, (base - times[:, None]) / (base - peak))
         ordinate = (limbs.clip(0) * (2 * runoff / base)).sum(axis=1)
-        figure.add_scatter(x=knots, y=ordinate, mode="lines", name=str(period))
-    figure.update_layout(title="RTK unit hydrographs by period", xaxis_title="Hours",
-                         yaxis_title="Response (1/hr)", hovermode="x unified")
+        figure.add_scatter(
+            x=np.minimum(times, 1) + np.maximum(times - 1, 0) * tail_scale,
+            y=ordinate, customdata=times, mode="lines", name=str(period),
+            hovertemplate="%{customdata:.3f} hr<br>%{y:.4g} 1/hr",
+        )
+    figure.update_layout(title="RTK unit hydrographs by period", xaxis_title="Hours", xaxis_type="linear",
+                         yaxis_title="Response (1/hr)", hovermode="closest")
+    if tail_scale < 1:
+        tail_ticks = np.linspace(1, end, 5)[1:]
+        figure.update_xaxes(
+            title="Hours (compressed after 1 hour)", range=[0, 3],
+            tickvals=np.r_[np.linspace(0, 1, 5), 1 + (tail_ticks - 1) * tail_scale],
+            ticktext=[f"{hour:.3g}" for hour in np.r_[np.linspace(0, 1, 5), tail_ticks]],
+        )
     return figure
 
 
@@ -416,7 +429,11 @@ def build_dashboard(output: Path, *, show_parameters: bool = False,
     best_cinci = None if msdgc.empty else msdgc[msdgc.metric.eq("cinci_score")].sort_values("ccc").iloc[-1]
 
     progress_figure = _progress_plot(metrics, output / "progress")
-    progress_figure.update_yaxes(title=f"{objective} (CFS — lower is better)")
+    scores = np.asarray([score for trace in progress_figure.data for score in trace.y], dtype=float)
+    progress_figure.update_yaxes(
+        title=f"{objective} (CFS — lower is better)",
+        type="linear" if (scores[np.isfinite(scores)] <= 0).any() else "log",
+    )
     progress = _plot_html(progress_figure, include_js=True)
     unit_panel = (f'<section class="panel" id="unit-hydrographs">{_plot_html(unit_hydrographs)}</section>'
                   if unit_hydrographs is not None else "")
