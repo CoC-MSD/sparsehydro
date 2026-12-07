@@ -102,8 +102,6 @@ class AdamSolver(ISolver):
         surrogate = settings["surrogate"]
         if surrogate and not callable(getattr(model, "training_forward", None)):
             raise ValueError("surrogate requires model.training_forward")
-        if surrogate and settings["capture"]:
-            raise ValueError("surrogate checkpointing does not support CUDA graph capture")
         stochastic = any(isinstance(layer, torch.nn.Dropout) and layer.p > 0 for layer in model.modules())
         if stochastic:
             torch.manual_seed(seed)
@@ -176,6 +174,17 @@ class AdamSolver(ISolver):
             x = torch.where(logarithmic, torch.where(logarithmic, x, 0).exp(), x)
             training_surrogate = surrogate and not exact
             model.train(torch.is_grad_enabled() and (training_surrogate or not stochastic))
+            screened = surrogate and exact and problem.n_ieq_constr
+            if screened:
+                constraints = model.tensor_constraints(x, names)
+                feasible = ((constraints <= 0) & torch.isfinite(constraints)).all(1)
+                indices = feasible.nonzero().flatten()
+                if not indices.numel():
+                    if progress is not None:
+                        current_f.fill_(float("inf"))
+                        current_selection.fill_(float("inf"))
+                    return
+                x = x.index_select(0, indices)
             with torch.set_grad_enabled(torch.is_grad_enabled() and (training_surrogate or not stochastic)):
                 predict = model.training_forward if training_surrogate else model.forward
                 prediction = predict(x, names)
@@ -188,8 +197,8 @@ class AdamSolver(ISolver):
             if problem.objective_names != ["mse"]:
                 loss = loss.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
                 criterion = criterion.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
-            if problem.n_ieq_constr:
-                constraints = model.tensor_constraints(x, names)
+            constraints = model.tensor_constraints(x, names) if problem.n_ieq_constr and not screened else None
+            if constraints is not None:
                 violation = constraints.clamp_min(0)
                 if scales is not None:
                     violation = violation / scales
@@ -197,7 +206,7 @@ class AdamSolver(ISolver):
                 loss = loss + penalty
             if training_surrogate:
                 return loss
-            if problem.n_ieq_constr:
+            if constraints is not None:
                 criterion = criterion.masked_fill(
                     ((constraints > 0) | ~torch.isfinite(constraints)).any(1), float("inf"))
             with torch.no_grad():
@@ -218,7 +227,7 @@ class AdamSolver(ISolver):
                 loss = error.mean(1) if fit_weights is None else (error * fit_weights).sum(1)
                 if problem.objective_names != ["mse"]:
                     loss = loss.clamp_min(torch.finfo(loss.dtype).tiny).sqrt()
-                if problem.n_ieq_constr:
+                if constraints is not None:
                     loss = loss + penalty
             return loss
 
@@ -233,6 +242,9 @@ class AdamSolver(ISolver):
 
         start = 0
         if capture:
+            if surrogate:
+                with torch.no_grad():
+                    evaluate(exact=True)
             stream = torch.cuda.Stream()
             stream.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(stream):
@@ -242,7 +254,7 @@ class AdamSolver(ISolver):
             graph = torch.cuda.CUDAGraph()
             with torch.cuda.graph(graph):
                 update()
-            start = 4  # Warm-up and capture execute four real, counted updates.
+            start = 3  # Capture records the update. The first replay executes it.
         completed = start
         for step in range(start, steps):
             if surrogate and step % frequency == 0:

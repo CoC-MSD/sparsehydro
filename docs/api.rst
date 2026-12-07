@@ -596,6 +596,9 @@ and return a :class:`~sparsehydro.calibration.result.CalibrationResult`.
    * - Class
      - Algorithm
      - Extra dep
+   * - :class:`~sparsehydro.calibration.solvers.nsga2.PymooSolver`
+     - Compatible pymoo algorithms, defaulting to differential evolution
+     - ``pymoo``
    * - :class:`~sparsehydro.calibration.solvers.nsga2.NSGAIISolver`
      - NSGA-II (pymoo)
      - ``pymoo``

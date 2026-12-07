@@ -1,18 +1,16 @@
-"""NSGA-II multi-objective solver backed by pymoo.
+"""Native constrained calibration with pymoo.
 
 Requires the optional ``pymoo`` dependency::
 
     pip install sparsehydro[rdii]
 
-The solver wraps any :class:`~sparsehydro.calibration.problem.CalibrationProblem`
-inside a ``pymoo.ElementwiseProblem`` adapter and runs NSGA-II with SBX
-crossover and polynomial mutation.  All objectives are passed to NSGA-II in
-minimisation form (maximised objectives are negated by
-:meth:`~sparsehydro.calibration.problem.CalibrationProblem.evaluate`).
+The adapter passes minimization objectives and inequality residuals separately.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -26,17 +24,30 @@ if TYPE_CHECKING:
 
 try:
     from pymoo.algorithms.moo.nsga2 import NSGA2  # type: ignore[import]
+    from pymoo.algorithms.soo.nonconvex.de import DE
+    from pymoo.core.algorithm import Algorithm
     from pymoo.core.callback import Callback  # type: ignore[import]
     from pymoo.core.problem import ElementwiseProblem  # type: ignore[import]
     from pymoo.operators.crossover.sbx import SBX  # type: ignore[import]
     from pymoo.operators.mutation.pm import PM  # type: ignore[import]
     from pymoo.operators.sampling.rnd import FloatRandomSampling  # type: ignore[import]
     from pymoo.optimize import minimize as pymoo_minimize  # type: ignore[import]
+    from pymoo.util.display.single import SingleObjectiveOutput
+
+    try:
+        from pymoo.parallelization import StarmapParallelization
+    except ImportError:
+        from pymoo.core.problem import StarmapParallelization
 
     class _PymooAdapter(ElementwiseProblem):
         """pymoo ElementwiseProblem backed by a CalibrationProblem."""
 
-        def __init__(self, problem: "CalibrationProblem") -> None:
+        def __init__(self, problem: "CalibrationProblem", **kwargs) -> None:
+            """Wrap a calibration problem.
+
+            :param problem: Prepared calibration problem.
+            :param kwargs: Options for pymoo's elementwise adapter.
+            """
             xl, xu = problem.bounds
             super().__init__(
                 n_var=problem.n_params,
@@ -44,22 +55,28 @@ try:
                 n_ieq_constr=problem.n_ieq_constr,
                 xl=xl,
                 xu=xu,
+                **kwargs,
             )
             self._problem = problem
 
         def _evaluate(self, x: np.ndarray, out: dict, *args, **kwargs) -> None:
+            """Write an unpenalized objective and the native residual vector.
+
+            :param x: Candidate parameters.
+            :param out: pymoo evaluation output dictionary.
+            :param args: Additional evaluator arguments.
+            :param kwargs: Additional evaluator options.
+            """
             # penalty_weight=0: pymoo handles constraints natively via out["G"]
             out["F"] = self._problem.evaluate(x, penalty_weight=0.0)
             if self._problem.n_ieq_constr > 0:
-                out["G"] = np.array(
-                    self._problem._model.inequality_constraints(), dtype=float
-                )
+                out["G"] = self._problem.evaluate_constraints()
 
     class _GenerationCallback(Callback):
         """Appends a GenerationRecord to history and fires the user callback."""
 
         def __init__(
-            self, progress_callback, n_gen, objective_names=None, minimize_flags=None
+            self, progress_callback, n_gen, objective_names=None, minimize_flags=None, early_stopping=False
         ) -> None:
             """Initialize the configuration and runtime state.
 
@@ -71,6 +88,7 @@ try:
             :type objective_names: list[str] or None
             :param minimize_flags: Whether each objective is minimized.
             :type minimize_flags: list[bool] or None
+            :param early_stopping: Enable feasible-score stagnation stopping for DE.
             """
             super().__init__()
             self.history: list[GenerationRecord] = []
@@ -79,6 +97,8 @@ try:
             self._objective_names = objective_names or []
             self._minimize_flags = minimize_flags or []
             self.n_evaluations = 0
+            self._early_stopping = early_stopping
+            self._best, self._last_improvement = np.inf, 0
 
         def notify(self, algorithm) -> None:  # type: ignore[override]
             """Record the current generation and report standard solver progress.
@@ -89,15 +109,20 @@ try:
             pop = algorithm.pop
             X = pop.get("X").copy()
             F = pop.get("F").copy()
-            try:
-                ranks = pop.get("rank")
-                pareto_mask = ranks == 0
-                n_pareto = int(np.sum(pareto_mask))
-            except Exception:
-                pareto_mask = _identify_pareto(F)
-                n_pareto = int(np.sum(pareto_mask))
+            feasible = np.all(pop.get("G") <= 0, axis=1)
+            ranks = pop.get("rank")
+            pareto_mask = feasible.copy()
+            if ranks is not None:
+                pareto_mask &= ranks == 0
+            elif F.shape[1] == 1:
+                pareto_mask &= F[:, 0] == F[feasible, 0].min(initial=np.inf)
+            else:
+                pareto_mask[feasible] = _identify_pareto(F[feasible])
+            n_pareto = int(pareto_mask.sum())
 
             gen = int(algorithm.n_gen)
+            if isinstance(algorithm, DE):
+                F[~feasible] = np.inf
             self.history.append(GenerationRecord(generation=gen, X=X, F=F, n_pareto=n_pareto))
 
             try:
@@ -115,11 +140,18 @@ try:
                 "completed": gen,
                 "total": self._n_gen,
             })
-            if self._progress_callback.stop_requested:
+            stop = self._progress_callback.stop_requested
+            if self._early_stopping and feasible.any():
+                best = F[feasible, 0].min()
+                if np.isfinite(best) and best <= self._best - 0.001:
+                    self._best, self._last_improvement = best, gen
+                stop |= np.isfinite(best) and gen >= 300 and gen - self._last_improvement >= 200
+            if stop:
                 algorithm.termination.force_termination = True
+                algorithm.termination.update(algorithm)
 
-    class NSGAIISolver(ISolver):
-        """Multi-objective NSGA-II calibration solver.
+    class PymooSolver(ISolver):
+        """Calibrate using a compatible pymoo algorithm, defaulting to DE.
 
         Works with any :class:`~sparsehydro.calibration.problem.CalibrationProblem`.
         For multi-objective problems the full Pareto front is returned in
@@ -139,7 +171,13 @@ try:
         :type n_jobs: int
         :param callback: Optional progress callback invoked once per generation.
         :type callback: Callable or None
+        :param algorithm: Uninitialized pymoo algorithm instance, class or factory.
+            Factories receive ``pop_size``. Instances retain their configured settings.
+        :param early_stopping: For DE, stop from generation 300 after 200 generations
+            without a 0.001 improvement in the best feasible objective.
         """
+
+        _default_algorithm = DE
 
         def __init__(
             self,
@@ -149,21 +187,27 @@ try:
             verbose: bool = True,
             n_jobs: int = 1,
             callback=None,
+            *,
+            algorithm=None,
+            early_stopping: bool = True,
         ) -> None:
+            """Store the algorithm and run settings."""
             self.pop_size = pop_size
             self.n_gen = n_gen
             self.seed = seed
             self.verbose = verbose
             self.n_jobs = n_jobs
             self.callback = callback
+            self.algorithm = algorithm
+            self.early_stopping = early_stopping
 
         def solve(self, problem: "CalibrationProblem", **kwargs) -> CalibrationResult:
-            """Run NSGA-II and return a :class:`~sparsehydro.calibration.result.CalibrationResult`.
+            """Run the configured pymoo algorithm with native constraints.
 
             :param problem: Calibration problem wrapping model + data + objectives.
             :type problem: CalibrationProblem
             :param kwargs: Per-call overrides: ``pop_size``, ``n_gen``, ``seed``,
-                ``verbose``, ``n_jobs``, ``callback``.
+                ``verbose``, ``n_jobs``, ``callback``, ``algorithm``, ``early_stopping``.
             :returns: Result with per-generation history and final Pareto front.
             :rtype: CalibrationResult
             """
@@ -175,18 +219,15 @@ try:
             callback = kwargs.get("callback", self.callback)
 
             worker_problem = problem.make_copy()
-            pymoo_problem = _PymooAdapter(worker_problem)
-
-            if n_jobs > 1:
-                try:
-                    from concurrent.futures import ProcessPoolExecutor
-                    from pymoo.core.problem import (  # type: ignore[import]
-                        StarmapParallelization,
-                    )
-                    executor = ProcessPoolExecutor(max_workers=n_jobs)
-                    pymoo_problem.runner = StarmapParallelization(executor.map)
-                except Exception:
-                    pass  # fall back to sequential
+            algorithm = kwargs.get("algorithm", self.algorithm)
+            if algorithm is None:
+                algorithm = self._default_algorithm
+            if not isinstance(algorithm, Algorithm):
+                algorithm = algorithm(pop_size=pop_size)
+            if not isinstance(algorithm, Algorithm) or algorithm.problem is not None:
+                raise ValueError("Provide an uninitialized pymoo algorithm")
+            if problem.n_objectives > 1 and isinstance(algorithm.output, SingleObjectiveOutput):
+                raise ValueError(f"{type(algorithm).__name__} requires a single objective")
 
             progress = self._progress_callback(callback, verbose)
             callback = _GenerationCallback(
@@ -194,22 +235,14 @@ try:
                 n_gen=n_gen,
                 objective_names=problem.objective_names,
                 minimize_flags=problem.minimize_flags,
+                early_stopping=isinstance(algorithm, DE) and kwargs.get("early_stopping", self.early_stopping),
             )
-            algorithm = NSGA2(
-                pop_size=pop_size,
-                sampling=FloatRandomSampling(),
-                crossover=SBX(prob=0.9, eta=15),
-                mutation=PM(eta=20),
-                eliminate_duplicates=True,
-            )
-            res = pymoo_minimize(
-                pymoo_problem,
-                algorithm,
-                ("n_gen", n_gen),
-                callback=callback,
-                seed=seed,
-                verbose=False,
-            )
+            with (ProcessPoolExecutor(max_workers=n_jobs) if n_jobs > 1 else nullcontext()) as executor:
+                options = {"elementwise_runner": StarmapParallelization(executor.map)} if executor else {}
+                res = pymoo_minimize(
+                    _PymooAdapter(worker_problem, **options), algorithm, ("n_gen", n_gen),
+                    callback=callback, seed=seed, verbose=False,
+                )
             n_params = worker_problem.n_params
             n_obj = worker_problem.n_objectives
             if res.X is not None and res.F is not None:
@@ -235,6 +268,20 @@ try:
                 n_evaluations=callback.n_evaluations,
             )
 
+    class NSGAIISolver(PymooSolver):
+        """Run pymoo NSGA-II with the original crossover and mutation defaults."""
+
+        @staticmethod
+        def _default_algorithm(pop_size):
+            """Create the default NSGA-II algorithm.
+
+            :param pop_size: Population size.
+            :returns: Configured pymoo NSGA-II algorithm.
+            """
+            return NSGA2(pop_size=pop_size, sampling=FloatRandomSampling(),
+                         crossover=SBX(prob=0.9, eta=15), mutation=PM(eta=20),
+                         eliminate_duplicates=True)
+
 except ImportError:
 
     class _NSGAIISolverStub:
@@ -246,15 +293,21 @@ except ImportError:
         """
 
         def __init__(self, *args, **kwargs) -> None:
+            """Report the missing dependency."""
             raise ImportError(
-                "pymoo is required for NSGAIISolver. "
+                "pymoo is required for PymooSolver. "
                 "Install with: pip install sparsehydro[rdii]"
             )
 
         def solve(self, problem) -> None:
+            """Report the missing dependency.
+
+            :param problem: Calibration problem.
+            """
             raise ImportError(
-                "pymoo is required for NSGAIISolver. "
+                "pymoo is required for PymooSolver. "
                 "Install with: pip install sparsehydro[rdii]"
             )
 
     NSGAIISolver = _NSGAIISolverStub  # type: ignore[assignment, misc]
+    PymooSolver = _NSGAIISolverStub  # type: ignore[assignment, misc]

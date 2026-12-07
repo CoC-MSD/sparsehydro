@@ -371,6 +371,24 @@ class CalibrationProblem:
     # Evaluation
     # ------------------------------------------------------------------
 
+    def _apply_candidate(self, x: np.ndarray) -> None:
+        """Set the model's calibratable parameters.
+
+        :param x: Physical calibratable parameter vector.
+        """
+        for name, value in zip(self._param_names, x):
+            self._model.apply_flat_parameter(name, float(value))
+
+    def evaluate_constraints(self, x: np.ndarray | None = None) -> np.ndarray:
+        """Evaluate the model's inequality constraints without predicting.
+
+        :param x: Candidate parameters, or None to use the current values.
+        :returns: Residuals in registry order, feasible at or below zero.
+        """
+        if x is not None:
+            self._apply_candidate(x)
+        return np.asarray(self._model.inequality_constraints(), dtype=float)
+
     def evaluate(self, x: np.ndarray, penalty_weight: float = 1e6) -> np.ndarray:
         """Apply a parameter vector, run ``predict()``, and return objectives.
 
@@ -390,8 +408,7 @@ class CalibrationProblem:
         :returns: 1-D array of length :attr:`n_objectives` in minimisation form.
         :rtype: numpy.ndarray
         """
-        for name, val in zip(self._param_names, x):
-            self._model.apply_flat_parameter(name, float(val))
+        self._apply_candidate(x)
 
         pred_df = self._model.predict()
         predicted = self._result_extractor(pred_df)
@@ -408,7 +425,7 @@ class CalibrationProblem:
             F[i] = val if obj.minimize else -val
 
         if penalty_weight > 0.0 and self._n_ieq_constr > 0:
-            G = np.array(self._model.inequality_constraints(), dtype=float)
+            G = self.evaluate_constraints()
             penalty = penalty_weight * float(np.sum(np.maximum(0.0, G) ** 2))
             F += penalty
 

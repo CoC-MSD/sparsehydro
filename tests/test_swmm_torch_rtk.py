@@ -151,10 +151,17 @@ def test_ensemble_constraints_and_adam():
     assert not model.validate()
 
 
-def test_integrated_training_keeps_exact_feasible_checkpoints():
+@pytest.mark.parametrize("device,triangle,capture", [
+    ("cpu", "integrated", False),
+    ("cuda", "integrated", True),
+    ("cuda", "midpoint", True),
+])
+def test_surrogate_training_keeps_exact_feasible_checkpoints(device, triangle, capture, monkeypatch):
     from sparsehydro.calibration import AdamSolver, CalibrationProblem, RMSE
 
-    model = SWMMTorchRTKModel(periods="annual")
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    model = SWMMTorchRTKModel(periods="annual", device=device, training_triangle=triangle)
     model.initialize()
     name = "annual_short_T"
     for parameter in model.scalar_parameter_names:
@@ -168,11 +175,18 @@ def test_integrated_training_keeps_exact_feasible_checkpoints():
     assert not torch.allclose(smooth, exact)
     derivative, = torch.autograd.grad(smooth.square().sum(), candidate)
     assert derivative.isfinite().all() and derivative.abs().item() > 0
-    data["observed"] = exact.detach().numpy()[0]
+    data["observed"] = exact.detach().cpu().numpy()[0]
     problem = CalibrationProblem(model, data=data, objectives=[RMSE()],
                                  column_map={"observed": "observed", "predicted": "rdii_cfs"})
-    result = AdamSolver(starts=2, steps=8, initial_spread=.01, record_frequency=2,
-                        surrogate=True, penalty_weight=1e5,
+    forward = model.forward
+
+    def feasible_forward(x, names):
+        assert (model.tensor_constraints(x, names) <= 0).all()
+        return forward(x, names)
+
+    monkeypatch.setattr(model, "forward", feasible_forward)
+    result = AdamSolver(starts=8, steps=8, initial_spread=2, record_frequency=2,
+                        surrogate=True, capture=capture, penalty_weight=1e5,
                         constraint_scales=np.ones(problem.n_ieq_constr)).solve(problem)
     model.apply_flat_parameter(name, float(result.pareto_X[0, 0]))
     assert model.validate()
@@ -235,6 +249,21 @@ def test_cached_basis_applies_cutoff_after_mixing():
     expected = models[0].predict().rdii_cfs.to_numpy()
     assert expected.max() > 0.0001
     np.testing.assert_allclose(models[1].forward(x, names)[0], expected, atol=1e-12)
+
+
+def test_predict_matches_cpu_at_the_flow_cutoff():
+    data = pd.DataFrame({"datetime": pd.date_range("2024", periods=100, freq="15min"),
+                         "rainfall_in": np.r_[0.2, np.zeros(99)]})
+    cpu = SWMMRTKModel(periods="annual", rules=None, area_acres=1)
+    tensor = SWMMTorchRTKModel(periods="annual", rules=None, area_acres=1)
+    for model in (cpu, tensor):
+        model.initialize()
+        model.prepare(data)
+    crossing = 0.0001 / cpu.predict().rdii_cfs.iloc[2]
+    for area in (np.nextafter(crossing, 0), crossing, np.nextafter(crossing, np.inf)):
+        for model in (cpu, tensor):
+            model.apply_flat_parameter("area_acres", float(area))
+        np.testing.assert_allclose(tensor.predict().rdii_cfs, cpu.predict().rdii_cfs, atol=1e-12)
 
 
 def test_random_candidates_have_independent_physics():

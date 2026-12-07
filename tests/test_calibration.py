@@ -32,7 +32,7 @@ from sparsehydro.calibration import (
 from sparsehydro.calibration.result import _identify_pareto
 from sparsehydro.enums import ModelState
 from sparsehydro.models import IModel
-from sparsehydro.parameters import ScalarParameter
+from sparsehydro.parameters import ConstraintRecord, ScalarParameter
 
 # ---------------------------------------------------------------------------
 # Optional-dependency flags
@@ -111,6 +111,67 @@ def _make_linear_model_and_problem():
         },
     )
     return problem, observed, true_slope, true_intercept
+
+
+class _ConstrainedLinearModel(_LinearModel):
+    """A fit whose unconstrained optimum violates a small-scale inequality."""
+
+    def initialize(self) -> None:
+        """Fix the intercept and register the slope constraint."""
+        super().initialize()
+        self.get_scalar_parameter("intercept").calibrate = False
+        self.register_inequality_constraint(ConstraintRecord("slope_upper"))
+
+    def inequality_constraints(self) -> list[float]:
+        """Return the scaled upper-bound residual."""
+        return [0.001 * (self.get_scalar_parameter("slope").value - 1)]
+
+
+@unittest.skipUnless(HAS_SCIPY and HAS_PYMOO, "requires SciPy and pymoo")
+class TestNativeConstraints(unittest.TestCase):
+    """Exercise native constraints where a penalty would favor an infeasible fit."""
+
+    def test_native_de_and_local_methods(self):
+        """Check feasibility and raw objective values across compatible algorithms."""
+        from pymoo.algorithms.soo.nonconvex.ga import GA
+        from sparsehydro.calibration import PymooSolver, ScipySolver
+
+        model = _ConstrainedLinearModel()
+        model.initialize()
+        model.prepare(np.ones(4))
+        problem = CalibrationProblem(model, objectives=[MSE()], column_map={
+            "observed": lambda _: np.full(4, 3.0), "predicted": "y",
+        })
+        self.assertLess(problem.evaluate(np.array([2.0]))[0], 4.0)
+        solvers = (
+            ScipySolver(maxiter=80, verbose=False),
+            ScipySolver(method="SLSQP", x0=[0.5], verbose=False),
+            PymooSolver(n_gen=80, pop_size=25, verbose=False),
+            PymooSolver(algorithm=GA(pop_size=25), n_gen=80, verbose=False),
+        )
+        for solver in solvers:
+            with self.subTest(solver=solver):
+                result = solver.solve(problem)
+                np.testing.assert_array_less(problem.evaluate_constraints(result.pareto_X[0]), 1e-10)
+                np.testing.assert_allclose(result.pareto_F, [[4.0]], atol=0.01)
+        with self.assertRaisesRegex(ValueError, "does not support native model constraints"):
+            ScipySolver(method="L-BFGS-B").solve(problem)
+
+    def test_pymoo_de_stops_on_feasible_plateau(self):
+        """Check the default feasible-score patience and candidate count."""
+        from pymoo.algorithms.soo.nonconvex.de import DE
+        from sparsehydro.calibration import PymooSolver
+
+        model = _ConstrainedLinearModel()
+        model.initialize()
+        model.prepare(np.zeros(4))
+        problem = CalibrationProblem(model, objectives=[MSE()], column_map={
+            "observed": lambda _: np.ones(4), "predicted": "y",
+        })
+        algorithm = DE(pop_size=5, sampling=np.full((5, 1), 0.5))
+        result = PymooSolver(algorithm=algorithm, n_gen=350, verbose=False).solve(problem)
+        self.assertEqual(result.history[-1].generation, 300)
+        self.assertEqual(result.n_evaluations, 1500)
 
 
 # ===========================================================================

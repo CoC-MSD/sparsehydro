@@ -23,18 +23,22 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
     kernels, with candidates batched by their exact processing timestep.
     Integer-second truncation has zero shape derivatives almost everywhere.
     ``straight_through=True`` explicitly opts into surrogate T/K gradients;
-    forward values remain truncated. CUDA graph capture is not supported.
+    forward values remain truncated. The fixed-grid training path supports
+    CUDA graph capture after eager warm-up.
     """
 
     model_name = "swmm-rtk-torch"
 
     def __init__(self, *args, device="cpu", dtype=torch.float64,
-                 straight_through=False, **kwargs):
+                 straight_through=False, training_triangle="integrated", **kwargs):
         super().__init__(*args, **kwargs)
         self.device, self.dtype = torch.device(device), dtype
         if dtype not in (torch.float32, torch.float64):
             raise ValueError("Use float32 or float64")
+        if training_triangle not in ("integrated", "midpoint"):
+            raise ValueError("training_triangle must be integrated or midpoint")
         self.straight_through = straight_through
+        self.training_triangle = training_triangle
         self._grids = {}
         self._snapshot = None
         self._basis = None
@@ -46,8 +50,11 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
     def prepare(self, data, **kwargs):
         super().prepare(data, **kwargs)
         self._grids.clear()
-        self._basis = None
+        self._basis = self._snapshot = None
         self._grid(self._step)
+        self._recovery_limits = self.tensor([self._recovery_days[self._pathways.index(path)]
+                                             for path in self.pathways])
+        self._duration_limits = None if self._duration_upper is None else self.tensor(self._duration_upper)
 
     def _grid(self, step):
         if step in self._grids:
@@ -62,8 +69,17 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
             # Integrate recovery separately for each calendar month.
             dry = np.stack([np.cumsum((rain == 0) & (ia == m)) for m in range(12)], 1)
             gaps = np.diff(np.vstack((np.zeros((1, 12)), dry[wet])), axis=0)
-            self._grids[step] = (rain, wet, self.tensor(rain[wet]),
-                                 self.tensor(gaps * step / 86400), ia[wet], uh,
+            ia = ia[wet]
+            periods = np.asarray(self._month_period)[ia]
+            cuts = np.r_[0, np.flatnonzero(periods[1:] != periods[:-1]) + 1, len(ia)]
+            segments = tuple((start, stop, ia[start]) for start, stop in zip(cuts[:-1], cuts[1:])
+                             if start < stop)
+            cohorts = tuple((self._month_period.index(period),
+                             self.tensor(np.isin(uh[wet], np.array(self.periods[period]) - 1)))
+                            for period in dict.fromkeys(self._month_period[m] for m in np.unique(uh)))
+            self._grids[step] = (len(rain), torch.as_tensor(wet, device=self.device),
+                                 self.tensor(rain[wet]), self.tensor(gaps * step / 86400),
+                                 self._prepared_df.datetime.iloc[0].month - 1, segments, cohorts,
                                  torch.as_tensor(counts[1:] - 1, device=self.device))
         return self._grids[step]
 
@@ -77,6 +93,15 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
         if snapshot != self._snapshot:
             self._constants = {n: self.tensor(v.value) for n, v in self._scalar_parameters.items()}
             self._bounds = self.tensor([(v.lower_bound, v.upper_bound) for v in self._scalar_parameters.values()])
+            duration = max(self._scalar_parameters[self._names[period, path, "T"]].upper_bound
+                           * (1 + self._scalar_parameters[self._names[period, path, "K"]].upper_bound)
+                           for period in self.periods for path in self.pathways)
+            size = self._grid(self._step)[0]
+            length = int(np.ceil(min(size, duration * 3600 / self._step)))
+            self._training_edges = torch.arange(length + 1, device=self.device,
+                                                 dtype=self.dtype) * self._step
+            self._training_midpoints = self._training_edges[:-1] + self._step / 2
+            self._training_fft = 1 << (size + length - 1).bit_length()
             self._snapshot, self._basis = snapshot, None
         p = {n: v.expand(len(x)) for n, v in self._constants.items()}
         p.update(zip(names, x.unbind(-1)))
@@ -101,8 +126,8 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
             R, T, K, maximum, recovery, initial = v.unbind(-1)
             if not self.rules:
                 residuals.append(R.sum(1, keepdim=True) - 1)
-                if self._duration_upper is not None:
-                    residuals.append(T * (1 + K) - self.tensor(self._duration_upper))
+                if self._duration_limits is not None:
+                    residuals.append(T * (1 + K) - self._duration_limits)
                 continue
             base = T * (1 + K)
             left = torch.cat((R.sum(1, keepdim=True), T[:, :-1], K[:, :-1],
@@ -112,7 +137,7 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
             # nextafter has no backward; detach only its one-ULP strict margin.
             margin = torch.nextafter(left.detach(), torch.full_like(left, float("inf"))) - left.detach()
             residuals.append(left + margin - right)
-            days = self.tensor([self._recovery_days[self._pathways.index(path)] for path in self.pathways])
+            days = self._recovery_limits
             residuals.append(torch.stack((days[:, 0] * recovery - maximum,
                                           maximum - days[:, 1] * recovery, initial - maximum), -1).flatten(1))
             times = torch.cat((T, base), dim=-1).sort(dim=-1).values.unsqueeze(-1)
@@ -125,8 +150,8 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
             prominence = (left.minimum(right) - heights).amax(dim=-1, keepdim=True)
             residuals.append(prominence / torch.where(maximum > 0, maximum, 1)
                              - self.peak_tolerance)
-            if self._duration_upper is not None:
-                residuals.append(base - self.tensor(self._duration_upper))
+            if self._duration_limits is not None:
+                residuals.append(base - self._duration_limits)
         residuals.extend(self._seasonal_residuals(lambda period: self._period_values(p, period)))
         return torch.cat(residuals, 1)
 
@@ -147,18 +172,15 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
         before = (torch.cat((initial, post[..., :-1]), -1) - dry).clamp_min(0)
         return (rain - (maximum - before).clamp_min(0)).clamp_min(0), post[..., -1:]
 
-    def _evaluate(self, values, area, peak, base, step, cutoff=True, integrated=False):
-        rain, wet, depths, gaps, ia, uh, counts = self._grid(step)
+    def _evaluate(self, values, area, peak, base, step, cutoff=True, integrated=False,
+                  continuous=False):
+        size, wet, depths, gaps, first_month, segments, cohorts, counts = self._grid(step)
         batch, _, paths, _ = values.shape
-        initial = values[:, self._prepared_df.datetime.iloc[0].month - 1, :, 5]
+        initial = values[:, first_month, :, 5]
         recovery = values[..., 4].transpose(1, 2) @ gaps.T
         used, parts = initial[..., None], []
-        periods = np.asarray(self._month_period)[ia]
-        cuts = np.r_[0, np.flatnonzero(periods[1:] != periods[:-1]) + 1, len(ia)]
-        for start, stop in zip(cuts[:-1], cuts[1:]):
-            if start == stop:
-                continue
-            maximum = values[:, ia[start], :, 3, None]
+        for start, stop, month in segments:
+            maximum = values[:, month, :, 3, None]
             dry = recovery[..., start:stop]
             storm = depths[start:stop]
             overhang = (used - maximum).clamp_min(0)
@@ -172,26 +194,27 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
             used = used + (overhang - cumulative[..., -1:]).clamp_min(0)
         excess = torch.cat(parts, dim=-1) if parts else used[..., :0]
         # Each pathway's ring length is shared over months, but not trials.
-        duration = base.max(1).values / step
-        support = (duration.ceil() if integrated else duration.floor()).to(torch.long)
-        length = min(len(rain), int(support.max().item()))
-        fft_n = 1 << (len(rain) + length - 1).bit_length()
-        t = (torch.arange(length, device=self.device, dtype=self.dtype) + 0.5) * step
+        if integrated or continuous:
+            edges, fft_n = self._training_edges, self._training_fft
+            t = self._training_midpoints
+        else:
+            support = (base.max(1).values / step).floor().to(torch.long)
+            length = min(size, int(support.max().item()))
+            fft_n = 1 << (size + length - 1).bit_length()
+            offsets = torch.arange(length, device=self.device)
+            t = (offsets.to(self.dtype) + 0.5) * step
         spectrum = None
-        for period in dict.fromkeys(self._month_period[m] for m in np.unique(uh)):
-            month = self._month_period.index(period)
-            mask = np.isin(uh[wet], np.array(self.periods[period]) - 1)
-            forcing = values.new_zeros((batch, paths, len(rain)))
-            forcing[..., wet] = excess * self.tensor(mask)
+        for month, mask in cohorts:
+            forcing = values.new_zeros((batch, paths, size)).index_copy(-1, wet, excess * mask)
             a, b = peak[:, month, :, None], base[:, month, :, None]
             if integrated:
-                edges = torch.arange(length + 1, device=self.device, dtype=self.dtype) * step
                 cdf = torch.where(edges <= a, edges.square() / (a * b),
                                   1 - (b - edges).clamp_min(0).square() / (b * (b - a)))
                 kernel = cdf.diff(dim=-1) * (3600 / step)
             else:
                 kernel = (t / a).minimum((b - t) / (b - a)).clamp_min(0) * 7200 / b
-                kernel = kernel * (torch.arange(length, device=self.device) < support[..., None])
+                if not continuous:
+                    kernel = kernel * (offsets < support[..., None])
             kernel = kernel * values[:, month, :, 0, None]
             product = (torch.fft.rfft(forcing, n=fft_n) * torch.fft.rfft(kernel, n=fft_n)).sum(1)
             spectrum = product if spectrum is None else spectrum + product
@@ -201,6 +224,10 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
 
     def forward(self, x, names):
         """Return [trial, time] CFS; each row has independent physical parameters."""
+        flow = self._uncut_forward(x, names)
+        return torch.where(flow < 0.0001, 0, flow)
+
+    def _uncut_forward(self, x, names):
         p = self._parameters_for(x, names)
         runoff = list(dict.fromkeys(self._names[period, path, "R"]
                                     for period in self.periods for path in self.pathways))
@@ -213,26 +240,28 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
                 unit["area_acres"] = self.tensor(1).expand(len(runoff))
                 with torch.no_grad():
                     self._basis = self._forward_parameters(unit, cutoff=False)
-            flow = torch.stack([p[n] for n in runoff], 1) @ self._basis * p["area_acres"][:, None]
-            return torch.where(flow < 0.0001, 0, flow)
-        return self._forward_parameters(p)
+            return torch.stack([p[n] for n in runoff], 1) @ self._basis * p["area_acres"][:, None]
+        return self._forward_parameters(p, cutoff=False)
 
     def training_forward(self, x, names):
-        """Predict with interval-integrated triangles on the fixed reporting grid.
+        """Predict with continuous triangles on the fixed reporting grid.
 
         :param x: Batched physical parameters.
         :param names: Names of the parameter columns.
         :returns: Surrogate flow in CFS; use forward for exact SWMM scoring.
         """
-        return self._forward_parameters(self._parameters_for(x, names), cutoff=False, integrated=True)
+        return self._forward_parameters(self._parameters_for(x, names), cutoff=False,
+                                        training=True)
 
-    def _forward_parameters(self, p, cutoff=True, integrated=False):
+    def _forward_parameters(self, p, cutoff=True, training=False):
         periods = {period: self._period_values(p, period) for period in self.periods}
         values = torch.stack([periods[period] for period in self._month_period], 1)
         T, K = values[..., 1], values[..., 2]
         a, b = T * 3600, T * (1 + K) * 3600
-        if integrated:
-            return self._evaluate(values, p["area_acres"], a, b, self._step, cutoff, integrated=True)
+        if training:
+            return self._evaluate(values, p["area_acres"], a, b, self._step, cutoff,
+                                  integrated=self.training_triangle == "integrated",
+                                  continuous=self.training_triangle == "midpoint")
         peak, base = a.floor(), b.floor()
         if self.straight_through:
             peak, base = a + (peak - a).detach(), b + (base - b).detach()
@@ -251,9 +280,15 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
     def predict(self):
         names = self.scalar_parameter_names
         with torch.no_grad():
-            flow = self.forward(self.tensor([self.read_flat_parameter(n) for n in names]), names)[0]
+            values = self.tensor([self.read_flat_parameter(n) for n in names])
+            flow = self._uncut_forward(values, names)[0].cpu().numpy()
+        # FFT roundoff can move an exact ZERO_RDII crossing to the other side.
+        tolerance = 64 * np.finfo(flow.dtype).eps * max(flow.max(), 0.0001)
+        if np.any(np.abs(flow - 0.0001) <= tolerance):
+            return super().predict()
         self._state = ModelState.PREDICTED
-        return pd.DataFrame({"datetime": self._prepared_df.datetime, "rdii_cfs": flow.cpu().numpy()})
+        return pd.DataFrame({"datetime": self._prepared_df.datetime,
+                             "rdii_cfs": np.where(flow < 0.0001, 0, flow)})
 
     def finalize(self):
         super().finalize()
@@ -261,3 +296,5 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
         self._basis, self._snapshot = None, None
         self._constants = {}
         self._bounds = None
+        self._training_edges = self._training_midpoints = None
+        self._recovery_limits = self._duration_limits = None

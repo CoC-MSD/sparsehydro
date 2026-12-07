@@ -106,7 +106,7 @@ from .objectives import (
 )
 from .problem import CalibrationProblem
 from .result import CalibrationResult, GenerationRecord, _identify_pareto
-from .solvers import ISolver, NSGAIISolver, ParticleSwarmSolver, PlatypusSolver, ScipySolver
+from .solvers import ISolver, NSGAIISolver, ParticleSwarmSolver, PlatypusSolver, PymooSolver, ScipySolver
 
 __all__ = [
     # Objectives
@@ -131,6 +131,7 @@ __all__ = [
     # Solvers
     "ISolver",
     "NSGAIISolver",
+    "PymooSolver",
     "ParticleSwarmSolver",
     "PlatypusSolver",
     "ScipySolver",

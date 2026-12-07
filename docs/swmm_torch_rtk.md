@@ -9,6 +9,9 @@ SWMM Torch RTK model using analytical integration over each reporting interval.
 This avoids whole-second truncation, changing substeps, and the small-flow
 cutoff during training. At each recorded checkpoint and after the last update,
 the solver ranks only feasible candidates using the exact SWMM forward pass.
+Set `training_triangle="midpoint"` to use continuous midpoint samples during
+training. For a CUDA model, `AdamSolver(surrogate=True, capture=True)` captures
+the training update and evaluates exact checkpoints outside the graph.
 Reported objectives, `predict()`, and export still use the exact model.
 Adam takes ordinary bounded gradient steps on the flow loss plus
 `penalty_weight * sum(max(residual / scale, 0)**2)`. Set
@@ -21,14 +24,14 @@ import torch
 from sparsehydro.models.rdii import SWMMTorchRTKModel
 from sparsehydro.calibration import AdamSolver, CalibrationProblem, RMSE
 
-model = SWMMTorchRTKModel(periods="annual", device="cuda", dtype=torch.float64,
-                          straight_through=True)
+model = SWMMTorchRTKModel(periods="annual", device="cuda", dtype=torch.float64)
 model.initialize()
 model.get_scalar_parameter("area_acres").calibrate = False
 assert model.validate()
 problem = CalibrationProblem(model, data=data, objectives=[RMSE()],
     column_map={"observed": "stormflow_cfs", "predicted": "rdii_cfs", "mask": "fit"})
-result = AdamSolver(starts=4, steps=500, initial_spread=0.04).solve(problem)
+result = AdamSolver(starts=4, steps=500, initial_spread=0.04,
+                    surrogate=True, capture=True).solve(problem)
 for name, value in zip(result.param_names, result.best_by("rmse")):
     model.apply_flat_parameter(name, float(value))
 assert model.validate()
@@ -45,16 +48,15 @@ The forward calculation preserves SWMM's integer-second triangle durations,
 midpoint samples, history length, month-specific rainfall cohorts, independent
 abstraction buckets, floating-date clocks, and final small-flow cutoff. Annual
 buckets use an associative scan of clipped translations. Changing monthly
-capacities use the exact serial wet-step recurrence. Candidates that require
+capacities carry used abstraction between segments. Candidates that require
 different processing substeps are evaluated separately. These fallback cases
 are supported but do not have the annual batched performance.
 
 Integer truncation has zero T/K derivatives almost everywhere. By default these
 are the derivatives returned. `straight_through=True` explicitly substitutes
 continuous-duration derivatives during backpropagation; forward values remain
-truncated. These are surrogate gradients, not exact derivatives of SWMM. CUDA
-graph capture is not supported because processing grids and support lengths
-depend on candidate parameters.
+truncated. The exact forward pass uses candidate-dependent processing grids and
+support lengths, so CUDA graph capture applies to `training_forward()`.
 
 When `names` contains only runoff fractions and/or area, fixed bucket and
 triangle responses are cached before the flow cutoff. The subsequent matrix

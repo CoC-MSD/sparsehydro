@@ -12,8 +12,8 @@ Two solver modes are supported:
 
 * ``"differential_evolution"`` (default) — global stochastic optimiser; uses
   parameter bounds directly; recommended for non-convex problems.
-* Any ``scipy.optimize.minimize`` method string (e.g. ``"L-BFGS-B"``) —
-  gradient-based local optimiser; starts from the midpoint of each bound.
+* Any ``scipy.optimize.minimize`` method string (e.g. ``"SLSQP"``) —
+  local optimisation starting from the model's current parameters or ``x0``.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 
 try:
+    from scipy import __version__ as scipy_version
     from scipy.optimize import differential_evolution  # type: ignore[import]
     from scipy.optimize import minimize as scipy_minimize  # type: ignore[import]
     from scipy.optimize import NonlinearConstraint
@@ -51,9 +52,11 @@ try:
         :type verbose: bool
         :param callback: Optional progress callback invoked once per iteration.
         :type callback: Callable or None
-        :param native_constraints: Use SciPy's feasibility-first differential evolution.
-            By default this mode stops after 200 generations without a 0.001
-            improvement in the best feasible score, starting at generation 299.
+        :param native_constraints: Use native model constraints by default.
+            Constrained methods are differential evolution, SLSQP, COBYLA,
+            COBYQA and trust-constr. Set False to opt into the legacy penalty.
+            Native differential evolution stops after 200 generations without a
+            0.001 improvement in the best feasible score, from generation 299.
         :param kwargs: Additional keyword arguments forwarded to the underlying
             SciPy function.
         :type kwargs: Any
@@ -67,9 +70,10 @@ try:
             seed: int | None = 42,
             verbose: bool = True,
             callback=None,
-            native_constraints: bool = False,
+            native_constraints: bool = True,
             **kwargs,
         ) -> None:
+            """Store the method, progress settings and SciPy options."""
             self.method = method
             self.objective_index = objective_index
             self.maxiter = maxiter
@@ -91,7 +95,8 @@ try:
             :param kwargs: Per-call overrides: ``method``, ``objective_index``,
             :type kwargs: dict
                 ``maxiter``, ``seed``, ``verbose``, ``callback``.
-            :returns: Result with the single best solution.
+            :returns: Result with the single best solution. Local constrained
+                methods allow up to ``1e-10`` residual roundoff.
             :rtype: CalibrationResult
             """
             method          = kwargs.get("method",          self.method)
@@ -107,8 +112,18 @@ try:
             iteration = 0
             n_evals = 0
             progress = self._progress_callback(callback, verbose)
-            native = method == "differential_evolution" and self.native_constraints
+            native = bool(problem.n_ieq_constr and self.native_constraints)
+            if native and method.lower() not in {
+                "differential_evolution", "slsqp", "cobyla", "cobyqa", "trust-constr",
+            }:
+                raise ValueError(f"SciPy method {method!r} does not support native model constraints")
             penalty = 0.0 if native else 1e6
+            options = dict(self._kwargs)
+            if native:
+                constraints = options.pop("constraints", ())
+                if not isinstance(constraints, (list, tuple)):
+                    constraints = (constraints,)
+                options["constraints"] = (*constraints, NonlinearConstraint(worker.evaluate_constraints, -np.inf, 0))
 
             def scalar_fn(x: np.ndarray) -> float:
                 """Evaluate the single objective for a SciPy parameter vector.
@@ -151,34 +166,29 @@ try:
 
             if method == "differential_evolution":
                 bounds = list(zip(xl.tolist(), xu.tolist()))
-                options = dict(self._kwargs)
                 de_callback = _callback
                 if native:
-                    names = worker.param_names
-
-                    def residuals(x):
-                        for name, value in zip(names, x):
-                            worker._model.apply_flat_parameter(name, float(value))
-                        return np.asarray(worker._model.inequality_constraints(), dtype=float)
-
-                    if worker.n_ieq_constr:
-                        options["constraints"] = NonlinearConstraint(residuals, -np.inf, 0)
                     options.setdefault("tol", 0)
                     options.setdefault("atol", -1)
                     options.setdefault("polish", False)
                     best, last_improvement = np.inf, 0
 
-                    def de_callback(intermediate_result):
+                    def record_de(x, score, generation, population_size):
+                        """Record SciPy's best feasible score and return a stop flag.
+
+                        :param x: Best candidate.
+                        :param score: Best feasible objective or infinity.
+                        :param generation: Completed DE generation.
+                        :param population_size: Number of candidates per generation.
+                        :returns: Whether to stop after this generation.
+                        """
                         nonlocal best, last_improvement
-                        generation = intermediate_result.nit
-                        score = intermediate_result.fun
-                        x = intermediate_result.x.reshape(1, -1)
                         F = np.full((1, problem.n_objectives), np.inf)
                         if np.isfinite(score) and problem.n_objectives > 1:
-                            F = worker.evaluate(x[0], penalty_weight=0).reshape(1, -1)
+                            F = worker.evaluate(x, penalty_weight=0).reshape(1, -1)
                         F[0, obj_idx] = score
-                        history.append(GenerationRecord(generation, x, F, 1))
-                        candidates = (generation + 1) * len(intermediate_result.population)
+                        history.append(GenerationRecord(generation, x.reshape(1, -1), F, 1))
+                        candidates = (generation + 1) * population_size
                         if score <= best - 0.001 and np.isfinite(score):
                             best, last_improvement = score, generation
                         progress({
@@ -192,6 +202,34 @@ try:
                             and generation - last_improvement >= 200
                         )
 
+                    def de_callback(intermediate_result):
+                        """Adapt SciPy's DE callback.
+
+                        :param intermediate_result: Current SciPy result.
+                        :returns: Whether to stop.
+                        """
+                        return record_de(intermediate_result.x, intermediate_result.fun,
+                                         intermediate_result.nit, len(intermediate_result.population))
+
+                    if tuple(map(int, scipy_version.split(".")[:2])) < (1, 12):
+                        init = options.get("init", "latinhypercube")
+                        population_size = max(5, options.get("popsize", 15) * max(1, np.count_nonzero(xl != xu)))
+                        if not isinstance(init, str):
+                            population_size = len(init)
+                        elif init == "sobol":
+                            population_size = 1 << (population_size - 1).bit_length()
+
+                        def de_callback(x, convergence):
+                            """Adapt the SciPy 1.10–1.11 callback.
+
+                            :param x: Best candidate.
+                            :param convergence: SciPy convergence measure.
+                            :returns: Whether to stop.
+                            """
+                            score = (worker.evaluate(x, penalty_weight=0)[obj_idx]
+                                     if np.all(worker.evaluate_constraints(x) <= 0) else np.inf)
+                            return record_de(x, score, len(history) + 1, population_size)
+
                 res = differential_evolution(
                     scalar_fn,
                     bounds=bounds,
@@ -203,24 +241,31 @@ try:
                 if native:
                     if not np.isfinite(res.fun):
                         raise RuntimeError("Differential evolution did not find a feasible fit")
-                    n_evals = (res.nit + 1) * len(res.population)
+                    n_evals = (res.nit + 1) * (len(res.population) if "population" in res else population_size)
                 best_x = res.x
 
             else:
                 from scipy.optimize import Bounds  # type: ignore[import]
 
-                x0 = (xl + xu) / 2.0
+                x0 = options.pop("x0", None)
+                if x0 is None:
+                    x0 = np.clip([worker._model.read_flat_parameter(name)
+                                  for name in worker.param_names], xl, xu)
+                minimize_options = {"maxiter": maxiter, **options.pop("options", {})}
                 res = scipy_minimize(
                     scalar_fn,
                     x0,
                     method=method,
                     bounds=Bounds(lb=xl, ub=xu),
                     callback=_callback,
-                    options={"maxiter": maxiter},
-                    **self._kwargs,
+                    options=minimize_options,
+                    **options,
                 )
                 best_x = res.x
 
+            feasibility_limit = 0 if method == "differential_evolution" else 1e-10
+            if native and not np.all(worker.evaluate_constraints(best_x) <= feasibility_limit):
+                raise RuntimeError("SciPy did not return a feasible fit")
             pareto_F = worker.evaluate(best_x, penalty_weight=penalty).reshape(1, -1)
             return CalibrationResult(
                 history=history,
