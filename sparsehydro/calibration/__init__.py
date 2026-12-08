@@ -136,6 +136,7 @@ __all__ = [
     "PlatypusSolver",
     "ScipySolver",
     "AdamSolver",
+    "SWMMTorchSolver",
     # Callbacks
     "ProgressCallback",
     "EarlyStopping",
@@ -153,4 +154,7 @@ def __getattr__(name):
     if name == "AdamSolver":
         from .solvers import AdamSolver
         return AdamSolver
+    if name == "SWMMTorchSolver":
+        from .solvers import SWMMTorchSolver
+        return SWMMTorchSolver
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

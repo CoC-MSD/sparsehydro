@@ -127,6 +127,56 @@ class _ConstrainedLinearModel(_LinearModel):
         return [0.001 * (self.get_scalar_parameter("slope").value - 1)]
 
 
+class TestPlatypusNativeConstraints(unittest.TestCase):
+    def setUp(self):
+        try:
+            import platypus
+        except ImportError:
+            self.skipTest("requires platypus-opt")
+        self.algorithm = platypus.NSGAII
+
+    def test_feasible_front_and_raw_objectives(self):
+        from sparsehydro.calibration import ParticleSwarmSolver, PlatypusSolver
+
+        model = _ConstrainedLinearModel()
+        model.initialize()
+        model.prepare(np.ones(4))
+        problem = CalibrationProblem(model, objectives=[MSE()], column_map={
+            "observed": lambda _: np.full(4, 3.0), "predicted": "y",
+        })
+        self.assertLess(problem.evaluate(np.array([2.0]))[0], 4.0)
+        for solver in (
+            PlatypusSolver(self.algorithm, population_size=25, n_evaluations=2000, verbose=False),
+            ParticleSwarmSolver(swarm_size=25, n_evaluations=2000, verbose=False),
+        ):
+            with self.subTest(solver=type(solver).__name__):
+                result = solver.solve(problem)
+                self.assertGreater(len(result.pareto_X), 0)
+                self.assertTrue(np.all(result.pareto_X[:, 0] <= 1))
+                np.testing.assert_allclose(result.pareto_F[:, 0], (3 - result.pareto_X[:, 0]) ** 2)
+                self.assertLess(result.pareto_F.min(), 4.05)
+
+    def test_no_feasible_candidates(self):
+        from sparsehydro.calibration import PlatypusSolver
+
+        class InfeasibleModel(_ConstrainedLinearModel):
+            def inequality_constraints(self):
+                return [1.0]
+
+        model = InfeasibleModel()
+        model.initialize()
+        model.prepare(np.ones(4))
+        problem = CalibrationProblem(model, objectives=[MSE()], column_map={
+            "observed": lambda _: np.full(4, 3.0), "predicted": "y",
+        })
+        result = PlatypusSolver(self.algorithm, population_size=10, n_evaluations=20, verbose=False).solve(problem)
+        self.assertEqual(result.pareto_X.shape, (0, 1))
+        self.assertEqual(result.pareto_F.shape, (0, 1))
+        self.assertTrue(result.history)
+        self.assertTrue(all(record.n_pareto == 0 for record in result.history))
+        self.assertTrue(all(np.isposinf(record.F).all() for record in result.history))
+
+
 @unittest.skipUnless(HAS_SCIPY and HAS_PYMOO, "requires SciPy and pymoo")
 class TestNativeConstraints(unittest.TestCase):
     """Exercise native constraints where a penalty would favor an infeasible fit."""

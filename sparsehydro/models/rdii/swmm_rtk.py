@@ -5,6 +5,7 @@ and ensure parameters remain optimal and consistent with SWMM's RTK semantics.""
 
 import calendar
 from numbers import Integral
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -432,7 +433,25 @@ class SWMMRTKModel(IModel):
         uh_month = df.datetime.dt.month.to_numpy()[end] - 1
         return rain, ia_month, uh_month, counts
 
-    def to_swmm(self, group="RTK", rain_gage="RAIN", node="RDII"):
+    def to_swmm_rdii(self, path, node):
+        """Write predicted flows to a SWMM interface file linked with USE RDII.
+
+        :param path: Destination file path.
+        :param node: Existing SWMM receiving-node identifier.
+        :returns: Path to the written file.
+        """
+        if not node or any(c.isspace() or c in ';[]"' for c in node):
+            raise ValueError("SWMM node identifier must be a nonempty single token")
+        prediction = self.predict()
+        path = Path(path)
+        with path.open("w", encoding="utf-8") as file:
+            file.write(f"SWMM5\nSparseHydro RDII\n{self._step}\n1\nFLOW CFS\n1\n{node}\n"
+                       "Node Year Mon Day Hr Min Sec Flow\n")
+            file.writelines(f"{node} {time:%Y %m %d %H %M %S} {flow:.17g}\n"
+                            for time, flow in zip(prediction.datetime, prediction.rdii_cfs))
+        return path
+
+    def to_swmm_inp(self, group="RTK", rain_gage="RAIN", node="RDII"):
         """Export monthly HYDROGRAPHS and RDII sections in configured units.
 
         :param group: SWMM unit-hydrograph group identifier.

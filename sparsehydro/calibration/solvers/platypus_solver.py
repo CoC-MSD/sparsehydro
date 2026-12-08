@@ -43,6 +43,7 @@ try:
         Wraps any :class:`platypus.Algorithm` subclass — NSGA-II, NSGA-III,
         SPEA2, MOEA/D, GDE3, IBEA, OMOPSO, SMPSO, ε-MOEA, etc. — in the
         :class:`~sparsehydro.calibration.solvers.ISolver` interface.
+        Model inequalities are passed to Platypus as native constraints.
 
         The algorithm class and all of its constructor keyword arguments (except
         ``problem``, which is built internally) are passed directly through, so
@@ -138,15 +139,21 @@ try:
             n_obj = worker.n_objectives
 
             # Build the platypus Problem ------------------------------------------
-            platypus_problem = platypus.Problem(n_params, n_obj)
+            n_constraints = worker.n_ieq_constr
+            platypus_problem = platypus.Problem(n_params, n_obj, n_constraints)
+            platypus_problem.constraints[:] = "<=0"
             platypus_problem.types[:] = [
                 platypus.Real(float(lo), float(hi)) for lo, hi in zip(xl, xu)
             ]
             platypus_problem.directions[:] = [platypus.Problem.MINIMIZE] * n_obj
 
-            def _evaluate(vars_list: list) -> list:
+            def _evaluate(vars_list: list) -> list | tuple[list, list]:
                 x = np.array(vars_list, dtype=float)
-                return worker.evaluate(x).tolist()
+                objectives = worker.evaluate(x, penalty_weight=0).tolist()
+                if n_constraints:
+                    residuals = worker.evaluate_constraints()
+                    return objectives, np.where(np.isfinite(residuals), residuals, np.inf).tolist()
+                return objectives
 
             platypus_problem.function = _evaluate
 
@@ -170,9 +177,11 @@ try:
                 if current:
                     X = np.array([list(sol.variables) for sol in current], dtype=float)
                     F = np.array([list(sol.objectives) for sol in current], dtype=float)
-                    pareto_mask = _identify_pareto(F)
-                    n_pareto = int(np.sum(pareto_mask))
-                    pareto_F = F[pareto_mask]
+                    feasible = np.array([sol.feasible for sol in current])
+                    feasible_F = F[feasible]
+                    pareto_F = feasible_F[_identify_pareto(feasible_F)]
+                    n_pareto = len(pareto_F)
+                    F[~feasible] = np.inf
 
                 progress({
                     "generation": iteration,
@@ -197,7 +206,7 @@ try:
                         )
 
             # Final Pareto front --------------------------------------------------
-            final = algorithm.result
+            final = [sol for sol in algorithm.result if sol.feasible]
             if final:
                 all_X = np.array([list(sol.variables) for sol in final], dtype=float)
                 all_F = np.array([list(sol.objectives) for sol in final], dtype=float)

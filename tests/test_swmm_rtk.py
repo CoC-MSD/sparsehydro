@@ -42,7 +42,7 @@ RAIN VOLUME {clock} 1 TIMESERIES RAIN
 RAIN FILE "{rain.as_posix()}"
 [OUTFALLS]
 RDII 0 FREE NO
-""" + model.to_swmm())
+""" + model.to_swmm_inp())
     solver.swmm_open(str(inp), str(folder / "model.rpt"), str(folder / "model.out"))
     try:
         solver.swmm_start(False)  # RDII preprocessing executes the real C engine.
@@ -67,6 +67,37 @@ def assert_parity(model, data, folder):
     # SWMM's RDII interface stores IEEE float32; calculations use float64.
     np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
     print(f"SWMM parity: n={len(data)}, max_abs_cfs={np.max(np.abs(actual - expected)):.3g}")
+
+
+def test_linked_rdii_interface(tmp_path):
+    solver = pytest.importorskip("swmm.toolkit.solver")
+    model = SWMMRTKModel()
+    model.initialize()
+    model.prepare(pd.DataFrame({"datetime": pd.date_range("2024-01-01", periods=13, freq="5min"),
+                                "rainfall_in": [1.0] + [0.0] * 12}))
+    rdii = model.to_swmm_rdii(tmp_path / "rdii.dat", node="J1")
+    inp = tmp_path / "model.inp"
+    inp.write_text(f"""[OPTIONS]
+FLOW_UNITS CFS
+START_DATE 01/01/2024
+END_DATE 01/01/2024
+END_TIME 01:00:00
+WET_STEP 00:05:00
+REPORT_STEP 00:05:00
+[FILES]
+USE RDII "{rdii.as_posix()}"
+[OUTFALLS]
+J1 0 FREE NO
+""")
+    solver.swmm_open(str(inp), str(tmp_path / "model.rpt"), str(tmp_path / "model.out"))
+    try:
+        solver.swmm_start(False)
+        while solver.swmm_step() > 0:
+            pass
+        assert solver.node_get_total_inflow(0) > 0
+        solver.swmm_end()
+    finally:
+        solver.swmm_close()
 
 
 @pytest.mark.parametrize("units", ["imperial", "metric"])

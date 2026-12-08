@@ -27,8 +27,16 @@ model.get_scalar_parameter("area_acres").calibrate = False  # Known area.
 model.get_scalar_parameter("winter_short_R").value = 0.1
 assert model.validate()
 model.prepare(data)  # datetime + rainfall_in (depth per interval)
-prediction = model.predict()  # datetime + rdii_cfs
-swmm_sections = model.to_swmm(group="UH1", rain_gage="RG1", node="J1")
+model.to_swmm_rdii("rdii.dat", node="J1")
+```
+
+Link the generated RDII interface file to your SWMM model by adding its full
+path to the model's `[FILES]` section. `J1` must be an
+existing node. The file contains one predicted flow per prepared timestamp, in CFS.
+
+```ini
+[FILES]
+USE RDII "C:/path/to/rdii.dat"
 ```
 
 ### Ways to specify periods
@@ -124,7 +132,7 @@ month. SWMM's rounded land-area conversion constants and floating date
 comparisons are also preserved: replacing them with exact unit conversions
 or integer-clock comparisons changes the engine's results.
 
-`to_swmm()` returns `[HYDROGRAPHS]` and `[RDII]` sections, expanding shared
+`to_swmm_inp()` returns `[HYDROGRAPHS]` and `[RDII]` sections, expanding shared
 periods into twelve monthly rows per pathway. Use them in a model with the
 same unit system, rainfall interval, wet step, simulation start, and forcing.
 Metric export converts acres to hectares using SWMM's constants. Rainfall
