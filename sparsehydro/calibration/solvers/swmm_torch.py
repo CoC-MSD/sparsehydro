@@ -50,11 +50,14 @@ class SWMMTorchSolver(AdamSolver):
                 result = super().solve(problem, **kwargs)
             except FloatingPointError:
                 pass
+        callback = kwargs.get("callback", self.settings["callback"])
+        progress = self._progress_callback(callback, verbose=False) if global_search and callback else None
         return self._refine(problem, result, kwargs.get("seed", self.settings["seed"]),
-                            global_search=global_search, **options)
+                            global_search=global_search, progress=progress, **options)
 
     @staticmethod
-    def _refine(problem, result, seed, initial, short_peak_seconds, batch_size, rounds, global_search):
+    def _refine(problem, result, seed, initial, short_peak_seconds, batch_size, rounds,
+                global_search, progress=None):
         model = problem._model
         all_names = problem.param_names
         lo, hi = problem.bounds
@@ -274,6 +277,12 @@ class SWMMTorchSolver(AdamSolver):
                 if not global_search and losses[ids[0]] < best_score**2:
                     accept(combined[ids[0]])
             history.append(GenerationRecord(generation, best_x[None].copy(), np.array([[best_score]]), 1))
+            if progress is not None:
+                progress(dict(generation=generation, n_evals=evaluations, n_pareto=1,
+                              pareto_F=history[-1].F, objective_names=problem.objective_names,
+                              minimize_flags=problem.minimize_flags, total=rounds))
+                if progress.stop_requested and np.isfinite(best_score):
+                    break
         if not np.isfinite(best_score):
             raise FloatingPointError("SWMM refinement found no feasible fit")
         return CalibrationResult(history, best_x[None], np.array([[best_score]]), all_names,

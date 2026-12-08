@@ -17,24 +17,24 @@ COLORS = ("#636efa", "#00cc96", "#ffa15a", "#ab63fa", "#19d3f3", "#ef553b")
 DASHES = ("solid", "dash", "dot", "dashdot", "longdash", "longdashdot")
 
 
-def _progress_series(path: Path) -> tuple[list[float], list[float]]:
+def _progress_series(path: Path) -> tuple[list[float], list[float], list[float] | None]:
     """Read evaluation and RMSE series from a progress artifact.
 
     :param path: Progress HTML path, optionally accompanied by a CSV peer.
     :type path: pathlib.Path
-    :returns: Evaluation counts and corresponding RMSE values.
-    :rtype: tuple[list[float], list[float]]
+    :returns: Evaluation counts, corresponding RMSE values, and optional elapsed seconds.
     :raises ValueError: If neither CSV nor HTML contains readable progress data.
     """
     csv_path = path.with_suffix(".csv")
     if csv_path.exists():
         frame = pd.read_csv(csv_path)
-        return frame.evaluations.tolist(), frame.rmse.tolist()
+        seconds = frame.seconds.tolist() if "seconds" in frame else None
+        return frame.evaluations.tolist(), frame.rmse.tolist(), seconds
     text = path.read_text(encoding="utf-8")
     match = re.search(r'"x":(\[[^\]]*\]),"y":(\[[^\]]*\])', text)
     if not match:
         raise ValueError(f"Could not read progress data from {path}")
-    return json.loads(match.group(1)), json.loads(match.group(2))
+    return json.loads(match.group(1)), json.loads(match.group(2)), None
 
 
 def _slug(hydrology: str, optimizer: str) -> str:
@@ -93,13 +93,16 @@ def _progress_plot(metrics: pd.DataFrame, progress_dir: Path) -> go.Figure:
     optimizers = cases.optimizer.drop_duplicates().tolist()
     hydro_colors = {name: COLORS[index % len(COLORS)] for index, name in enumerate(hydrologies)}
     optimizer_dashes = {name: DASHES[index % len(DASHES)] for index, name in enumerate(optimizers)}
+    elapsed = []
     for row in cases.itertuples(index=False):
         path = progress_dir / f"{_slug(row.hydrology, row.optimizer)}.html"
         if not path.exists() and not path.with_suffix(".csv").exists():
             continue
-        evaluations, rmse = _progress_series(path)
+        evaluations, rmse, seconds = _progress_series(path)
+        elapsed.append(seconds)
         figure.add_trace(go.Scatter(
-            x=evaluations, y=rmse, mode="lines",
+            x=evaluations, y=rmse, mode="lines+markers",
+            customdata=None if seconds is None else list(zip(evaluations, seconds)),
             name=f"{row.hydrology} · {row.optimizer}",
             legendgroup=row.hydrology,
             line={
@@ -109,7 +112,9 @@ def _progress_plot(metrics: pd.DataFrame, progress_dir: Path) -> go.Figure:
             },
             hovertemplate=(
                 f"{row.hydrology} · {row.optimizer}<br>"
-                "Evaluations: %{x:,.0f}<br>RMSE: %{y:.4f} CFS<extra></extra>"
+                + ("Evaluations: %{x:,.0f}<br>" if seconds is None else
+                   "Evaluations: %{customdata[0]:,.0f}<br>Elapsed: %{customdata[1]:.2f} s<br>")
+                + "RMSE: %{y:.4f} CFS<extra></extra>"
             ),
         ))
     figure.update_layout(
@@ -120,6 +125,13 @@ def _progress_plot(metrics: pd.DataFrame, progress_dir: Path) -> go.Figure:
         legend={"orientation": "h", "y": -0.22, "x": 0.5, "xanchor": "center"},
         height=620,
     )
+    if elapsed and all(series is not None for series in elapsed):
+        figure.update_layout(updatemenus=[dict(type="buttons", buttons=[
+            dict(label="Model evaluations", method="update",
+                 args=[{"x": [list(trace.x) for trace in figure.data]}, {"xaxis.title.text": "Model evaluations"}]),
+            dict(label="Elapsed time", method="update",
+                 args=[{"x": elapsed}, {"xaxis.title.text": "Elapsed time (s)"}]),
+        ])])
     return figure
 
 
