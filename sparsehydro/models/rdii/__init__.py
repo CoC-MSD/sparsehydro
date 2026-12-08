@@ -18,6 +18,7 @@ from .initial_abstraction import IAModel
 from .rtk_triangle import RTKTriangle, RTKEnsembleModel, triangular_uh, default_rtk_params
 from .model import RDIIModel
 from .swmm_rtk import SWMMRTKModel, rtk_constraints
+from .swmm_project import apply_saved_rtk
 
 __all__ = [
     "IAModel",
@@ -28,6 +29,7 @@ __all__ = [
     "RDIIModel",
     "SWMMRTKModel",
     "rtk_constraints",
+    "apply_saved_rtk",
 ]
 
 
