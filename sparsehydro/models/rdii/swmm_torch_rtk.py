@@ -1,5 +1,7 @@
 """Batched Torch evaluation of the SWMM RTK equations and MSDGC policy."""
 
+from warnings import warn
+
 import numpy as np
 import pandas as pd
 import torch
@@ -28,6 +30,25 @@ class SWMMTorchRTKModel(SWMMRTKModel, ITorchModel):
     """
 
     model_name = "swmm-rtk-torch"
+
+    @staticmethod
+    def preferred_device():
+        """Choose a device for exact float64 SWMM simulations."""
+        if torch.cuda.is_available():  # NVIDIA CUDA and AMD ROCm use this device name.
+            return torch.device("cuda")
+        if hasattr(torch, "xpu") and torch.xpu.is_available():
+            device = torch.device("xpu")
+            try:
+                torch.fft.rfft(torch.zeros(8, dtype=torch.float64, device=device)).cpu()
+            except (RuntimeError, NotImplementedError):
+                warn("This Intel GPU cannot run the float64 FFT used by exact SWMM. Using CPU.",
+                     stacklevel=2)
+            else:
+                return device
+        elif torch.backends.mps.is_available():
+            warn("Apple Metal does not support the float64 math used by exact SWMM. Using CPU.",
+                 stacklevel=2)
+        return torch.device("cpu")
 
     def __init__(self, *args, device="cpu", dtype=torch.float64,
                  straight_through=False, training_triangle="integrated", **kwargs):
