@@ -178,6 +178,8 @@ def plot_rainfall_flow_with_events(
     title: str = "Rainfall and Stormflow with Detected Events",
     rain_label: str = "Rainfall (mm/hr)",
     flow_label: str = "Stormflow (cfs)",
+    *,
+    native_rainfall: pd.Series | None = None,
 ) -> go.Figure:
     """Two-panel timeseries: top = inverted rainfall bars, bottom = stormflow.
 
@@ -193,27 +195,31 @@ def plot_rainfall_flow_with_events(
     :type rain_label: str
     :param flow_label: Y-axis label for the stormflow panel.
     :type flow_label: str
+    :param native_rainfall: Optional unaggregated depths indexed by their original timestamps.
     :returns: Two-row Plotly Figure with rainfall and stormflow panels.
     :rtype: plotly.graph_objects.Figure
     """
     df = rain_stormflow.copy()
     df["datetime"] = pd.to_datetime(df["datetime"])
     t = df["datetime"].values
-    rain = df["rain"].values
+    rainfall = df.set_index("datetime")["rain"] if native_rainfall is None else native_rainfall
     flow = df["stormflow"].values
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
                         row_heights=[0.28, 0.72], vertical_spacing=0.04,
                         subplot_titles=[rain_label, flow_label])
 
-    # Downsample rainfall bars — preserves peaks, eliminates 100k-rect overhead
-    t_rain, rain_ds = _downsample_bar(t, rain)
-    fig.add_trace(go.Bar(x=t_rain, y=rain_ds, name="Rainfall",
-                         marker_color="steelblue", marker_opacity=0.7), row=1, col=1)
+    # Draw the wet samples at native timestamps. The pixel-width outline
+    # keeps even subpixel bars visible without changing their depths or times.
+    wet = rainfall[rainfall.gt(0)]
+    width = (rainfall.index[1] - rainfall.index[0]).total_seconds() * 1000 if len(rainfall) > 1 else None
+    fig.add_trace(go.Bar(
+        x=wet.index, y=wet.to_numpy(), width=width, name="Rainfall",
+        marker_color="steelblue", marker_line=dict(color="steelblue", width=1),
+    ), row=1, col=1)
 
-    # Stormflow scatter — fast at any row count; no downsampling needed
-    fig.add_trace(go.Scatter(x=t, y=flow, name="Stormflow",
-                             mode="lines", line={"color": "black", "width": 1.5}), row=2, col=1)
+    fig.add_trace(go.Scattergl(x=t, y=flow, name="Stormflow",
+                               mode="lines", line={"color": "black", "width": 1.5}), row=2, col=1)
 
     # Batch all event bands in one layout call
     _add_event_bands(fig, events, rows=[1, 2], show_label=True, label_row=1)

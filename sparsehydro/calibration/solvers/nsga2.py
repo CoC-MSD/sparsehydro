@@ -208,6 +208,7 @@ try:
             :type problem: CalibrationProblem
             :param kwargs: Per-call overrides: ``pop_size``, ``n_gen``, ``seed``,
                 ``verbose``, ``n_jobs``, ``callback``, ``algorithm``, ``early_stopping``.
+            :param initial_candidate: Optional bounded parameter vector to include in the first population.
             :returns: Result with per-generation history and final Pareto front.
             :rtype: CalibrationResult
             """
@@ -228,6 +229,19 @@ try:
                 raise ValueError("Provide an uninitialized pymoo algorithm")
             if problem.n_objectives > 1 and isinstance(algorithm.output, SingleObjectiveOutput):
                 raise ValueError(f"{type(algorithm).__name__} requires a single objective")
+
+            initial_candidate = kwargs.get("initial_candidate")
+            if initial_candidate is not None:
+                initial_candidate = np.asarray(initial_candidate, dtype=float)
+                lower, upper = problem.bounds
+                if (initial_candidate.shape != lower.shape or not np.isfinite(initial_candidate).all()
+                        or (initial_candidate < lower).any() or (initial_candidate > upper).any()):
+                    raise ValueError("initial_candidate must contain one finite in-bounds value per parameter")
+                population = np.random.default_rng(seed).uniform(
+                    lower, upper, size=(algorithm.pop_size, problem.n_params),
+                )
+                population[0] = initial_candidate
+                algorithm.initialization.sampling = population
 
             progress = self._progress_callback(callback, verbose)
             callback = _GenerationCallback(

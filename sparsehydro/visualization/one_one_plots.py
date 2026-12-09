@@ -23,7 +23,7 @@ step is 5 minutes. Gaps, duplicates, nonfinite values, and negative flows are
 errors by default. Coarser-than-5-minute data require explicit allow_coarse=True and are never
 upsampled. Such outputs are native-resolution diagnostics, not compliance assessments. Event IDs must identify complete response windows, including tails.
 
-Dependencies: numpy, pandas, plotly. SparseHydro is not required to plot exports.
+Dependencies: numpy, pandas, plotly.
 """
 from __future__ import annotations
 
@@ -37,17 +37,17 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-# Exactly 1728 cubic inches / 231 cubic inches per US gallon.
-CFS_SECONDS_TO_MG = (1728.0 / 231.0) / 1_000_000.0
+from ..data.units import CFS_SECONDS_TO_MG, CFS_TO_FLOW
+
 # The old (49, 128) and April-July presets were dataset-specific, not MSDGC rules.
 DEFAULT_VALIDATION_EVENT_IDS: tuple[int, ...] = ()
 DEFAULT_CRITICAL_MONTHS: tuple[int, ...] = ()
 ZONES = ("conveyance", "storage", "treatment")
 PANELS = (
-    ("peak", "Peak flow", "CFS"),
-    ("conveyance", "Conveyance window volume", "MG"),
-    ("storage", "Overflow / storage window volume", "MG"),
-    ("treatment", "Treatment window volume", "MG"),
+    ("peak", "Peak Flow", "CFS"),
+    ("conveyance", "Conveyance Window Volume", "MG"),
+    ("storage", "Overflow / Storage Window Volume", "MG"),
+    ("treatment", "Treatment Window Volume", "MG"),
 )
 SAMPLE_KINDS = ("interval-start", "interval-end", "instantaneous")
 FLOW_BASES = ("total", "rdii", "unspecified")
@@ -536,6 +536,7 @@ def make_figure(
     critical_months: tuple[int, ...] = DEFAULT_CRITICAL_MONTHS,
     *,
     show_density: bool = False,
+    flow_units: str = "cfs",
 ) -> go.Figure:
     """Equal-scale one-to-one plots. Density is optional, not a statistical test.
 
@@ -548,6 +549,7 @@ def make_figure(
     :param critical_months: Calendar months highlighted in plots, without affecting scores.
     :type critical_months: tuple[int, ...]
     :param show_density: Whether to overlay descriptive calibration density contours.
+    :param flow_units: Display unit for peak flow. Volume panels remain in MG.
     :type show_density: bool
     :returns: Four-panel event agreement figure.
     :rtype: plotly.graph_objects.Figure
@@ -560,6 +562,7 @@ def make_figure(
     if values.empty:
         raise ValueError(f"No diagnostics for experiment {experiment!r}")
     summary = summarize(values)
+    values[["observed_peak", "modeled_peak"]] *= CFS_TO_FLOW[flow_units]
     figure = make_subplots(rows=2, cols=2, vertical_spacing=0.16, horizontal_spacing=0.12,
                            subplot_titles=[panel[1] for panel in PANELS])
     is_cal = values["split"].eq("calibration")
@@ -573,6 +576,8 @@ def make_figure(
         ("Validation", values["split"].eq("validation"), "star", "#dc2626"),
     ]
     for index, (metric, _, unit) in enumerate(PANELS):
+        if metric == "peak":
+            unit = flow_units.upper()
         row, col = index // 2 + 1, index % 2 + 1
         suffix = "" if index == 0 else str(index + 1)
         limit = _axis_limit(values, metric, axis_max)
@@ -635,7 +640,7 @@ def make_figure(
     mean = f"Calibration: {_fmt(score['ccc'])} (n={int(score['n'])})"
     bases = ", ".join(values.get("flow_basis", pd.Series(["unspecified"])).astype(str).unique())
     figure.update_layout(
-        title={"text": f"Event one-to-one agreement: {html.escape(experiment)}"
+        title={"text": f"Event One-to-One Agreement: {html.escape(experiment)}"
                        f"<br><sup>Flow basis: {html.escape(bases)} | Mean zone CCC: {mean}</sup>",
                "x": 0.5, "xanchor": "center", "y": 0.985},
         template="plotly_white", height=1120, width=1120, hovermode="closest",

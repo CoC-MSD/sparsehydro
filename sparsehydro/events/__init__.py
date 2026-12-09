@@ -118,34 +118,51 @@ def events_to_dataframe(events: list[EventRecord]) -> pd.DataFrame:
     return pd.DataFrame([e.to_dict() for e in events])
 
 
-def load_events_from_csv(path: str | os.PathLike) -> list[EventRecord]:
-    """Load an ``events_list.csv`` as a list of :class:`EventRecord` objects.
+def load_events_from_csv(
+    path: str | os.PathLike, *, rain_stormflow: pd.DataFrame | None = None,
+) -> list[EventRecord]:
+    """Load event IDs and windows from a CSV.
 
-    The CSV must have columns ``event_id``, ``start_date``, ``end_date``.
-    Fields not present in the CSV are filled with sentinel values.
-
-    :param path: Path to the ``events_list.csv`` file.
-    :type path: str or os.PathLike
-    :returns: Events parsed from the CSV (sentinel values for missing fields).
-    :rtype: list[EventRecord]
+    Columns are ``event_id`` and either ``start_date`` / ``end_date`` or
+    ``start`` / ``end``. Pass a frame with ``datetime``, ``rain``, and
+    ``stormflow`` to validate windows and calculate statistics from the
+    current record. Without a frame, the statistics are filled with sentinels.
     """
-    df = pd.read_csv(path, parse_dates=["start_date", "end_date"])
-    events: list[EventRecord] = []
-    for _, row in df.iterrows():
-        events.append(
-            EventRecord(
-                event_id=int(row["event_id"]),
-                start_datetime=pd.Timestamp(row["start_date"]),
-                end_datetime=pd.Timestamp(row["end_date"]),
-                peak_datetime=pd.NaT,
-                total_rain=0.0,
-                total_flow=0.0,
-                effective_area=0.0,
-                peak_flow=0.0,
-                b2b_start=False,
-                b2b_end=False,
-            )
-        )
+    windows = pd.read_csv(path)
+    if not {"start_date", "end_date"}.issubset(windows.columns):
+        windows = windows.rename(columns={"start": "start_date", "end": "end_date"})
+    required = {"event_id", "start_date", "end_date"}
+    if not required.issubset(windows.columns):
+        raise ValueError("Event CSV needs event_id, start, and end columns (or start_date and end_date).")
+    for column in ("start_date", "end_date"):
+        windows[column] = pd.to_datetime(windows[column], format="mixed")
+    if rain_stormflow is not None:
+        ids = pd.to_numeric(windows.event_id, errors="coerce")
+        if not (ids.gt(0) & ids.mod(1).eq(0)).all() or ids.duplicated().any():
+            raise ValueError("Event IDs must be unique positive integers.")
+        windows = windows.sort_values("start_date")
+        if (windows[["start_date", "end_date"]].isna().any().any()
+                or windows.start_date.gt(windows.end_date).any()
+                or windows.start_date.lt(windows.end_date.shift().cummax()).any()):
+            raise ValueError("Event windows need valid start and end dates without overlapping interiors.")
+
+    events = []
+    for row in windows.itertuples(index=False):
+        event = EventRecord(int(row.event_id), row.start_date, row.end_date, pd.NaT, 0., 0., 0., 0.)
+        if rain_stormflow is not None:
+            time = rain_stormflow.datetime
+            if (event.start_datetime < time.min() or event.end_datetime > time.max()):
+                raise ValueError(f"Event {event.event_id} is outside the flow and rainfall record.")
+            section = rain_stormflow.loc[time.between(event.start_datetime, event.end_datetime)]
+            if section.empty:
+                raise ValueError(f"Event {event.event_id} contains no samples on the calibration grid.")
+            flow = section.stormflow.clip(lower=0)
+            event.peak_datetime = pd.Timestamp(section.datetime.loc[flow.idxmax()])
+            event.peak_flow = float(flow.max())
+            event.total_flow = float(flow.sum())
+            event.total_rain = float(section.rain.sum())
+            event.effective_area = event.total_flow / event.total_rain if event.total_rain > 0 else 0.
+        events.append(event)
     return events
 
 
