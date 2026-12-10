@@ -46,3 +46,5 @@ ayyeka_auth.py
 flowfinity_auth.py
 csvagent.json
 *.secrets.json
+
+experiments/**

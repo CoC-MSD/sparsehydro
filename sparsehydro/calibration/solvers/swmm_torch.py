@@ -1,6 +1,7 @@
 """Smooth Torch calibration followed by exact SWMM population search."""
 
 from copy import copy
+from itertools import count
 
 import numpy as np
 import torch
@@ -16,6 +17,9 @@ class SWMMTorchSolver(AdamSolver):
 
     Set exact=False to use the inherited surrogate calibration on its own.
     Use search="global" to search the physical bounds without an Adam warm start.
+
+    :param rounds: Refinement limit, or None for global search stopped by a callback.
+    :type rounds: int or None
     """
 
     def __init__(self, *, exact=True, initial=None, short_peak_seconds=None,
@@ -51,6 +55,8 @@ class SWMMTorchSolver(AdamSolver):
             except FloatingPointError:
                 pass
         callback = kwargs.get("callback", self.settings["callback"])
+        if options["rounds"] is None and not (global_search and callable(callback)):
+            raise ValueError("Unlimited rounds require global search with a stopping callback")
         progress = self._progress_callback(callback, verbose=False) if global_search and callback else None
         return self._refine(problem, result, kwargs.get("seed", self.settings["seed"]),
                             global_search=global_search, progress=progress, **options)
@@ -61,7 +67,7 @@ class SWMMTorchSolver(AdamSolver):
         model = problem._model
         all_names = problem.param_names
         lo, hi = problem.bounds
-        if batch_size < 4 or rounds < 1:
+        if batch_size < 4 or (rounds is not None and rounds < 1):
             raise ValueError("Use at least four candidates and one refinement round")
         reference = copy(model)
         reference._scalar_parameters = {name: copy(p) for name, p in model._scalar_parameters.items()}
@@ -246,7 +252,7 @@ class SWMMTorchSolver(AdamSolver):
             populations.append((x[ids], loss[ids]))
             if not global_search and loss[ids[0]] < best_score**2:
                 accept(x[ids[0]])
-        for generation in range(1, rounds + 1):
+        for generation in count(1) if rounds is None else range(1, rounds + 1):
             order = np.argsort([loss[0] for _, loss in populations])
             if global_search and generation > 1 and (generation - 1) % 40 == 0:
                 best_group = order[0]

@@ -52,7 +52,7 @@ def run_detection(cells, directory, forcing, flow_units, rainfall_units):
     flow_path, rain_path = directory / "flow.csv", directory / "rain.csv"
     flow.mul(FLOW_FACTORS[flow_units]).where(flow.ne(-999.0), flow).rename(f"flow_{flow_units}").to_csv(flow_path)
     (rain * RAIN_FACTORS[rainfall_units]).rename(f"rainfall_{rainfall_units}").to_csv(rain_path)
-    scope = dict(FLOW_PATH=flow_path, RAIN_PATH=rain_path, STEP_MINUTES=15,
+    scope = dict(FLOW_PATH=flow_path, RAIN_PATH=rain_path,
                  flow_units=flow_units, rainfall_units=rainfall_units)
     with patch("plotly.basedatatypes.BaseFigure.show"), patch("IPython.display.display"):
         for cell in cells:
