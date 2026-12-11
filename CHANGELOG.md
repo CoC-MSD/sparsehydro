@@ -8,6 +8,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 
 ### Added
 
+- `sparsehydro.events.rain_storm_events` finds storms from the rainfall alone,
+  for sites such as pump stations where the flow is too noisy for
+  `detect_events`. A dry gap longer than `interevent_hours` starts a new storm
+  and storms under `min_rain_in` are dropped. The table it returns
+  (`start_idx`, `end_idx`, `eligible`, `split`) goes straight into
+  `storm_scoring_mask`.
 - `models.baseflow.estimate_sanitary_template`: hourly and daily multipliers
   that scale a level, estimated from whole dry days, as a `SanitaryTemplate`.
 - `models.baseflow.estimate_sanitary_level`: a daily dry-weather level from the
