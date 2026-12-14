@@ -47,11 +47,20 @@ def forcing():
     return pd.Series(flow, index=index), pd.Series(rain, index=index)
 
 
-def run_detection(cells, directory, forcing, flow_units, rainfall_units):
+def run_detection(cells, directory, forcing, flow_units, rainfall_units, file_format="csv"):
     flow, rain = forcing
-    flow_path, rain_path = directory / "flow.csv", directory / "rain.csv"
-    flow.mul(FLOW_FACTORS[flow_units]).where(flow.ne(-999.0), flow).rename(f"flow_{flow_units}").to_csv(flow_path)
-    (rain * RAIN_FACTORS[rainfall_units]).rename(f"rainfall_{rainfall_units}").to_csv(rain_path)
+    flow_path, rain_path = directory / f"flow.{file_format}", directory / f"rain.{file_format}"
+    inputs = (
+        (flow_path, flow.mul(FLOW_FACTORS[flow_units]).where(flow.ne(-999.0), flow), "flow", flow_units),
+        (rain_path, rain * RAIN_FACTORS[rainfall_units], "rainfall", rainfall_units),
+    )
+    for path, series, name, units in inputs:
+        if file_format == "csv":
+            series.rename(f"{name}_{units}").to_csv(path)
+        else:
+            declared = {"cms": "m3/s", "lps": "L/s"}.get(units, units.upper())
+            body = series.to_csv(sep="\t", header=False, date_format="%Y-%m-%d %H:%M:%S")
+            path.write_text(f"IDs:\t{name}\nDate/Time\t{name}\nM/d/yyyy\t{declared}\n{body}", encoding="utf-8")
     scope = dict(FLOW_PATH=flow_path, RAIN_PATH=rain_path,
                  flow_units=flow_units, rainfall_units=rainfall_units)
     with patch("plotly.basedatatypes.BaseFigure.show"), patch("IPython.display.display"):
@@ -67,8 +76,9 @@ def canonical(workflow_cells, tmp_path, forcing):
 
 @pytest.mark.parametrize("flow_units", FLOW_FACTORS)
 @pytest.mark.parametrize("rainfall_units", RAIN_FACTORS)
-def test_workflow_input_units(workflow_cells, tmp_path, forcing, canonical, flow_units, rainfall_units):
-    actual = run_detection(workflow_cells, tmp_path, forcing, flow_units, rainfall_units)
+@pytest.mark.parametrize("file_format", ["csv", "tsf"])
+def test_workflow_input_units(workflow_cells, tmp_path, forcing, canonical, flow_units, rainfall_units, file_format):
+    actual = run_detection(workflow_cells, tmp_path, forcing, flow_units, rainfall_units, file_format)
     frame, reference = actual["df"], canonical["df"]
     assert len(actual["selected"]) > 0
     pd.testing.assert_frame_equal(frame, reference, check_exact=False, atol=1e-12, rtol=1e-12)
@@ -91,8 +101,16 @@ def test_workflow_input_units(workflow_cells, tmp_path, forcing, canonical, flow
         np.testing.assert_allclose(bars.y, wet.to_numpy() * RAIN_FACTORS[rainfall_units])
         assert bars.width == 300_000
         assert bars.marker.line.width == 1
-    np.testing.assert_allclose(actual["reported_events"][f"peak_flow_{flow_units}"],
-                               canonical["reported_events"].peak_flow_cfs * FLOW_FACTORS[flow_units])
+    flow_factor, rain_factor = FLOW_FACTORS[flow_units], RAIN_FACTORS[rainfall_units]
+    np.testing.assert_allclose(actual["event_plot"].data[1].y, frame.stormflow_cfs * flow_factor)
+    pd.testing.assert_frame_equal(actual["events"], canonical["events"], check_exact=False, atol=1e-12, rtol=1e-12)
+    for source, target, factor in (
+        ("peak_flow_cfs", f"peak_flow_{flow_units}", flow_factor),
+        ("total_rain_in", f"total_rain_{rainfall_units}", rain_factor),
+        ("flow_sample_sum_cfs", f"flow_sample_sum_{flow_units}", flow_factor),
+        ("flow_rain_ratio_cfs_per_in", f"flow_rain_ratio_{flow_units}_per_{rainfall_units}", flow_factor / rain_factor),
+    ):
+        np.testing.assert_allclose(actual["reported_events"][target], canonical["reported_events"][source] * factor)
 
 
 def test_tsf_declared_units(tmp_path, canonical):
@@ -102,6 +120,17 @@ def test_tsf_declared_units(tmp_path, canonical):
     assert read_local_series(path, "flow_lps", "lps").iloc[0] == 2.5
     with pytest.raises(ValueError, match="declares"):
         read_local_series(path, "flow_cfs", "cfs")
+    path.write_text("IDs:\tFlow\nDate/Time\tFlow\nM/d/yyyy\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing the TSF units header"):
+        read_local_series(path, "flow_lps", "lps")
+
+
+@pytest.mark.parametrize(("flow_units", "rainfall_units"), [("gpm", "in"), ("cfs", "cm")])
+def test_workflow_rejects_unsupported_units(workflow_cells, flow_units, rainfall_units):
+    scope = {"flow_units": flow_units, "rainfall_units": rainfall_units}
+    with pytest.raises(ValueError, match="Choose flow units"):
+        for cell in workflow_cells[:2]:
+            exec(compile(cell, str(NOTEBOOK), "exec"), scope)
 
 
 @pytest.mark.parametrize(("flow_units", "rainfall_units"),
