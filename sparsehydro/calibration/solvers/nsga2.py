@@ -100,6 +100,7 @@ try:
                     "n_evals": n_evals,
                     "n_pareto": n_pareto,
                     "pareto_F": F[pareto_mask],
+                    "pareto_X": X[pareto_mask],
                     "objective_names": self._objective_names,
                     "minimize_flags": self._minimize_flags,
                 })
