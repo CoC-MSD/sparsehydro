@@ -8,6 +8,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 
 ### Added
 
+- `SeasonalAPIStore` (`seasonal-api-store`): antecedent precipitation index
+  abstraction with separate growing and dormant memory and half-saturation
+  intensity.
+- `calibration.SeasonalEventFitter`: one triangle + gamma unit hydrograph for
+  all events, amplitudes by non-negative least squares, and
+  `leave_one_event_out` validation with per-event CCC.
 - `models.baseflow.estimate_sanitary_template`: hourly and daily multipliers
   that scale a level, estimated from whole dry days, as a `SanitaryTemplate`.
 - `models.baseflow.estimate_sanitary_level`: a daily dry-weather level from the

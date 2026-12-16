@@ -108,6 +108,7 @@ from ..metrics.objectives import (
     Con15,
     DisjointWindowCCC,
 )
+from .event_response import SeasonalEventFitter, SeasonalFit, default_search_bounds
 from .problem import CalibrationProblem
 from .sequential import (
     GlobalSequentialFitter,
@@ -149,6 +150,10 @@ __all__ = [
     "DisjointWindowCCC",
     # Problem
     "CalibrationProblem",
+    # Event-response fitting
+    "SeasonalEventFitter",
+    "SeasonalFit",
+    "default_search_bounds",
     # Result
     "CalibrationResult",
     "GenerationRecord",
