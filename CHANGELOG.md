@@ -8,6 +8,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 
 ### Added
 
+- Solver progress callbacks report `pareto_X`, the parameter sets of the
+  current Pareto front, alongside `pareto_F`.
 - `models.baseflow.estimate_sanitary_template`: hourly and daily multipliers
   that scale a level, estimated from whole dry days, as a `SanitaryTemplate`.
 - `models.baseflow.estimate_sanitary_level`: a daily dry-weather level from the

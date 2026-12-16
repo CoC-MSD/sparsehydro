@@ -111,6 +111,7 @@ def test_ordered_workers_preserve_history_callbacks_and_original_model(workers, 
     assert len(serial_callbacks) == len(parallel_callbacks) > 0
     for left, right in zip(serial_callbacks, parallel_callbacks):
         np.testing.assert_array_equal(left.pop("pareto_F"), right.pop("pareto_F"))
+        np.testing.assert_array_equal(left.pop("pareto_X"), right.pop("pareto_X"))
         assert left == right
 
 
@@ -200,3 +201,14 @@ def test_errors_propagate_and_worker_threads_are_joined(failure, monkeypatch):
             callback=callback,
         ).solve(make_problem())
     assert threads and all(not thread.is_alive() for thread in threads)
+
+
+def test_progress_reports_the_parameter_sets_of_the_front():
+    reports = []
+    PlatypusSolver(platypus.NSGAII, population_size=8, n_evaluations=32, seed=3,
+                   record_frequency=1, callback=reports.append).solve(make_problem())
+    assert reports
+    for r in reports:
+        X, F = np.asarray(r["pareto_X"]), np.asarray(r["pareto_F"])
+        assert X.shape == (len(F), 1) == (r["n_pareto"], 1)
+        assert np.all((X >= .1) & (X <= 4.0))

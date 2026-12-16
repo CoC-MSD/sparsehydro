@@ -14,6 +14,8 @@ The ``info`` dict contains:
     Number of non-dominated solutions.
 ``pareto_F`` (ndarray)
     Pareto objectives in **minimisation form**, shape ``(n_pareto, n_obj)``.
+``pareto_X`` (ndarray)
+    Parameter sets of the same solutions, shape ``(n_pareto, n_params)``.
 ``objective_names`` (list)
     Objective names (same order as columns).
 ``minimize_flags`` (list)

@@ -431,6 +431,7 @@ try:
                                 "n_evals": int(algorithm.nfe),
                                 "n_pareto": n_pareto,
                                 "pareto_F": F[pareto_mask],
+                                "pareto_X": X[pareto_mask],
                                 "objective_names": problem.objective_names,
                                 "minimize_flags": problem.minimize_flags,
                             })
