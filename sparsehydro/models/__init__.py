@@ -38,6 +38,7 @@ from .abstraction import (
     SqrtDrainTank,
     ExternalExcess,
     SoilGroundwaterStore,
+    SeasonalAPIStore,
 )
 from .baseflow import (
     CenteredWeeklyPattern,
@@ -65,6 +66,7 @@ __all__ = [
     "SqrtDrainTank",
     "ExternalExcess",
     "SoilGroundwaterStore",
+    "SeasonalAPIStore",
     "CenteredWeeklyPattern",
     "CenteredWeeklyPatternModel",
     "ObservedBackground",

@@ -427,6 +427,10 @@ Abstraction Stores
    :members:
    :show-inheritance:
 
+.. automodule:: sparsehydro.models.abstraction.antecedent
+   :members:
+   :show-inheritance:
+
 Forcing
 ~~~~~~~
 
@@ -786,6 +790,9 @@ UH models and :class:`~sparsehydro.models.EnsembleModel` composites:
 
    print(summary.metrics_summary())        # RMSE, NSE, KGE per event
    print(summary.parameter_evolution())    # fitted params per event
+
+.. automodule:: sparsehydro.calibration.event_response
+   :members:
 
 .. automodule:: sparsehydro.calibration.sequential
    :members:
