@@ -12,9 +12,13 @@ Models
 - :class:`SqrtDrainTank` — ``V_sroot``: drainage proportional to ``k·sqrt(V)``.
 - :class:`ExternalExcess` — no parameters; excess read from data or supplied
   by another model inside a composite.
+- :class:`WetnessIndex` — forcing-only antecedent wetness that scales slow
+  RDII pathways (stores no water).
+- :class:`WetnessGWI` — water routed through a wetness-gated groundwater
+  infiltration unit hydrograph.
 
-All three expose the :class:`~sparsehydro.models.IModel` lifecycle and emit a
-``p_excess_in`` / ``p_excess_mm`` column, matching
+These models expose the :class:`~sparsehydro.models.IModel` lifecycle. The
+abstraction stores emit a ``p_excess_in`` / ``p_excess_mm`` column, matching
 :class:`~sparsehydro.models.rdii.IAModel` so they are interchangeable as the
 abstraction stage of :class:`~sparsehydro.models.AbstractionUHModel`.
 """
@@ -27,10 +31,15 @@ from .tank import (
     SqrtDrainTank,
     TankAbstractionModel,
 )
+from .wetness import WetnessIndex
+from .wetness_gwi import WetnessGWI, WetnessGWIConfig
 
 __all__ = [
     "ExternalExcess",
     "SoilGroundwaterStore",
+    "WetnessIndex",
+    "WetnessGWI",
+    "WetnessGWIConfig",
     "TankAbstractionModel",
     "ConstantDrainTank",
     "LinearDrainTank",
