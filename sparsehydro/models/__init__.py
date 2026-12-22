@@ -37,6 +37,9 @@ from .abstraction import (
     LinearDrainTank,
     SqrtDrainTank,
     ExternalExcess,
+    WetnessGWI,
+    WetnessGWIConfig,
+    WetnessIndex,
     SoilGroundwaterStore,
 )
 from .baseflow import (
@@ -63,6 +66,9 @@ __all__ = [
     "ConstantDrainTank",
     "LinearDrainTank",
     "SqrtDrainTank",
+    "WetnessGWI",
+    "WetnessGWIConfig",
+    "WetnessIndex",
     "ExternalExcess",
     "SoilGroundwaterStore",
     "CenteredWeeklyPattern",

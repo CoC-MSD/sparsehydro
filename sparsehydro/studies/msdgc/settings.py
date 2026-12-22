@@ -21,7 +21,9 @@ from sparsehydro.configuration import ParameterSettings
 from sparsehydro.metrics.objectives import (
     PBIAS, ConcordanceCorrelationCoefficient, IObjective, NashSutcliffe, PeakWeightedMSE,
 )
-from sparsehydro.models.baseflow import CenteredWeeklyPattern, ObservedBackground, validate_background_options
+from sparsehydro.models.baseflow import (
+    CenteredWeeklyPattern, FourierSeasonalPattern, ObservedBackground, validate_background_options,
+)
 from sparsehydro.models.forcing import SnowConfig
 from sparsehydro.models.presets.wholeflow import PatternWholeFlowModel
 
@@ -258,7 +260,7 @@ class StudySettings:
         object.__setattr__(self, "workflow", json.loads(json.dumps(self.workflow, allow_nan=False)))
 
     def build_model(
-        self, pattern: CenteredWeeklyPattern, area_acres: float, dt_hours: float,
+        self, pattern: CenteredWeeklyPattern | FourierSeasonalPattern, area_acres: float, dt_hours: float,
         sanitary_mean_cfs: float, sanitary_upper_cfs: float,
         *, observed_background: ObservedBackground | None = None,
     ) -> PatternWholeFlowModel:
@@ -279,6 +281,9 @@ class StudySettings:
         model.initialize()
         inactive = set(GROUNDWATER_PARAMETERS) if not self.model.groundwater_enabled else set()
         for name, settings in self.parameters.items():
+            if (isinstance(pattern, FourierSeasonalPattern) and name not in model.scalar_parameter_names
+                    and name in ("sanitary_hour_scale", "sanitary_weekday_scale")):
+                continue
             if name in inactive:
                 raise ValueError(f"Parameter {name} belongs to the disabled groundwater module")
             if name not in model.scalar_parameter_names:

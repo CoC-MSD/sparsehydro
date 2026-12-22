@@ -47,6 +47,19 @@ class CenteredWeeklyPattern:
         return (np.asarray(self.hourly)[datetimes.hour],
                 np.asarray(self.weekday)[datetimes.dayofweek])
 
+    @property
+    def degrees_of_freedom(self) -> int:
+        return len(self.hourly) + len(self.weekday) - 2
+
+    def deseasonalize(self, datetimes, flow_cfs) -> np.ndarray:
+        """The level implied by observed flow at unit scales."""
+        h, d = self.components(pd.DatetimeIndex(datetimes))
+        return np.asarray(flow_cfs, dtype=float) - h - d
+
+    def minimum_level_cfs(self) -> float:
+        """Smallest level keeping sanitary flow nonnegative at unit scales."""
+        return max(0.0, -min(self.hourly) - min(self.weekday))
+
 
 def validate_background_options(
     window_days: int, minimum_days: int, max_gap_days: int, endpoint_hold_days: int = 0,

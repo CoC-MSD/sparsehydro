@@ -24,34 +24,12 @@ import pandas as pd
 from ...enums import ModelState
 from ...parameters import ConstraintRecord, FieldRecord, ScalarParameter
 from ...registry import registry
-from ..base import IModel
+from ._base import _BaselineBase
 from ._shapes import CenteredWeeklyPattern, ObservedBackground, SanitaryTemplate
+from .fourier import FourierSeasonalPattern, FourierSeasonalityModel
 
-__all__ = ["SanitaryTemplateModel", "CenteredWeeklyPatternModel", "ObservedBackgroundModel"]
-
-
-class _BaselineBase(IModel):
-    supports_array_predict: ClassVar[bool] = True
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._datetime: pd.DatetimeIndex | None = None
-
-    def validate(self) -> bool:
-        ok = self.parameters_valid()
-        if ok:
-            self._state = ModelState.VALIDATED
-        return ok
-
-    def _p(self, name: str) -> float:
-        return float(self._scalar_parameters[name].value)
-
-    def predict(self) -> pd.DataFrame:
-        return pd.DataFrame(self.predict_arrays())
-
-    def finalize(self) -> None:
-        self._datetime = None
-        self._state = ModelState.FINALIZED
+__all__ = ["SanitaryTemplateModel", "CenteredWeeklyPatternModel", "FourierSeasonalityModel",
+           "ObservedBackgroundModel", "sanitary_baseline_model"]
 
 
 @registry.register
@@ -230,6 +208,18 @@ class CenteredWeeklyPatternModel(_BaselineBase):
                     + self._p("sanitary_weekday_scale") * self._weekday)
         self._state = ModelState.PREDICTED
         return {"datetime": self._datetime.to_numpy(), "sanitary_cfs": baseline}
+
+
+def sanitary_baseline_model(
+    pattern: CenteredWeeklyPattern | FourierSeasonalPattern, mean_cfs: float, mean_upper_cfs: float, *,
+    level_from_input: bool = False, level_floor_cfs: float | None = None,
+) -> CenteredWeeklyPatternModel | FourierSeasonalityModel:
+    """The sanitary component matching a fitted pattern (empirical bins or Fourier)."""
+    if isinstance(pattern, FourierSeasonalPattern):
+        return FourierSeasonalityModel(pattern, mean_cfs, mean_upper_cfs,
+                                       level_from_input=level_from_input, level_floor_cfs=level_floor_cfs)
+    return CenteredWeeklyPatternModel(pattern, mean_cfs, mean_upper_cfs,
+                                      level_from_input=level_from_input, level_floor_cfs=level_floor_cfs)
 
 
 @registry.register

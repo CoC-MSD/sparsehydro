@@ -27,6 +27,7 @@ Parameter naming convention
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, ClassVar
 
 import numpy as np
@@ -75,6 +76,15 @@ class RDIIModel(IModel):
         ``rdii_component_{i}`` [cfs] for each UH component (before the final
         non-negativity clip of the total).
     :type component_outputs: bool
+    :param scaled_pathways: 1-based pathways whose excess is multiplied by the
+        bound input ``routing_multiplier`` (e.g. relative wetness), clipped so
+        total routing never exceeds the excess:
+        ``m_t = min(multiplier_t, (1 - ΣR_unscaled) / ΣR_scaled)``. The
+        effective ``m_t`` is returned as ``routing_multiplier``. Empty (default)
+        leaves routing unchanged.
+    :type scaled_pathways: Sequence[int]
+    :param remaining_excess_output: Expose ``rdii_remaining_excess`` as the
+        excess depth left after allocating water to RDII routing.
 
     Usage::
 
@@ -104,11 +114,14 @@ class RDIIModel(IModel):
         units: str = "imperial",
         *,
         component_outputs: bool = False,
+        scaled_pathways: Sequence[int] = (),
+        remaining_excess_output: bool = False,
     ) -> None:
         super().__init__()
         if units not in ("imperial", "metric"):
             raise ValueError(f"units must be 'imperial' or 'metric'; got {units!r}")
         self._units = units
+        self.remaining_excess_output = remaining_excess_output
         self._rainfall_col = "rainfall_in" if units == "imperial" else "rainfall_mm"
         self._excess_col = "p_excess_in" if units == "imperial" else "p_excess_mm"
         self._depth_col = "rdii_in" if units == "imperial" else "rdii_mm"
@@ -121,6 +134,13 @@ class RDIIModel(IModel):
             ]
         else:
             self._uh_components = list(uh_components)
+
+        if any(isinstance(i, bool) or not isinstance(i, (int, np.integer))
+               or not 1 <= i <= len(self._uh_components) for i in scaled_pathways):
+            raise ValueError(f"scaled_pathways must be pathway numbers 1..{len(self._uh_components)}; "
+                             f"got {list(scaled_pathways)!r}")
+        self.scaled_pathways: tuple[int, ...] = tuple(sorted({int(i) for i in scaled_pathways}))
+        self._multiplier: np.ndarray | None = None
 
         self.component_outputs = bool(component_outputs)
         self._prepared_df: pd.DataFrame | None = None
@@ -135,6 +155,7 @@ class RDIIModel(IModel):
 
         Keys: ``ia_model`` (a model spec), ``routing`` or ``uh_components``
         (a list of unit hydrograph specs), ``units``, ``component_outputs``,
+        ``scaled_pathways``, ``remaining_excess_output``,
         and ``excess``: the address of an upstream excess series inside a
         composite. ``excess`` replaces the IA model with
         :class:`~sparsehydro.models.abstraction.ExternalExcess`; the composite
@@ -157,10 +178,13 @@ class RDIIModel(IModel):
             ia_model = build(ia_spec) if ia_spec is not None else None
         uh = build(routing) if routing is not None else None
         component_outputs = bool(spec.pop("component_outputs", False))
+        scaled_pathways = spec.pop("scaled_pathways", ())
+        remaining_excess_output = spec.pop("remaining_excess_output", False)
         if spec:
             raise ValueError(f"Unknown rdii configuration keys: {sorted(spec)}")
         return cls(ia_model=ia_model, uh_components=uh, units=units,
-                   component_outputs=component_outputs)
+                   component_outputs=component_outputs, scaled_pathways=scaled_pathways,
+                   remaining_excess_output=remaining_excess_output)
 
     @classmethod
     def config_inputs(cls, spec: dict[str, Any]) -> dict[str, str]:
@@ -195,11 +219,19 @@ class RDIIModel(IModel):
 
     @property
     def input_field_names(self) -> list[str]:
-        """Inputs of the IA model (e.g. ``p_excess_in`` for :class:`ExternalExcess`)."""
-        return list(self._ia_model.input_field_names)
+        """Inputs of the IA model (e.g. ``p_excess_in`` for :class:`ExternalExcess`),
+        plus ``routing_multiplier`` when pathways are scaled."""
+        names = list(self._ia_model.input_field_names)
+        return [*names, "routing_multiplier"] if self.scaled_pathways else names
 
     def set_input(self, name: str, values: np.ndarray) -> None:
-        """Forward a bound input to the IA model."""
+        """Store the routing multiplier, or forward a bound input to the IA model."""
+        if name == "routing_multiplier" and self.scaled_pathways:
+            arr = np.asarray(values, dtype=float)
+            if arr.ndim != 1 or not np.isfinite(arr).all() or (arr < 0).any():
+                raise ValueError("routing_multiplier must be a finite, nonnegative series")
+            self._multiplier = arr
+            return
         self._ia_model.set_input(name, values)
 
     def _has_freeze_constraint(self) -> bool:
@@ -309,6 +341,16 @@ class RDIIModel(IModel):
             description="Rainfall excess depth after initial abstraction",
             calibratable=False,
         ))
+        if self.remaining_excess_output:
+            self.register_output_field(FieldRecord(
+                name="rdii_remaining_excess", units=depth_units,
+                description="Excess depth not allocated to RDII routing",
+            ))
+        if self.scaled_pathways:
+            self.register_output_field(FieldRecord(
+                name="routing_multiplier", units="-", role="state",
+                description="Effective excess multiplier of the scaled pathways (after the routing limit)",
+            ))
         # Trace: each unit hydrograph's flow (they sum to rdii_cfs) and the
         # abstraction model's own trace under "ia.".
         for i, uh in enumerate(self._uh_components, 1):
@@ -400,7 +442,7 @@ class RDIIModel(IModel):
             df["temperature_c"] = df["temperature_c"].fillna(T_ref)
 
         self._prepared_df = df
-
+        self._multiplier = None
         self._sync_to_submodels()
         self._ia_model.prepare(df)
 
@@ -434,10 +476,8 @@ class RDIIModel(IModel):
         area_acres = self.get_scalar_parameter("area_acres").value
         components: dict[str, np.ndarray] = {}
 
-        for i, uh in enumerate(self._uh_components, 1):
-            R_i = self.get_scalar_parameter(f"R_{i}").value
-            kernel = uh.get_kernel(self._dt_hours)
-            part = R_i * convolve_causal(p_excess, kernel, n_out=n)
+        parts, multiplier = self._pathway_flows(p_excess)
+        for i, part in enumerate(parts, 1):
             rdii += part
             if self.component_outputs:
                 components[f"rdii_component_{i}"] = part * area_acres * self._depth_to_cfs
@@ -453,22 +493,61 @@ class RDIIModel(IModel):
             self._depth_col: rdii_depth,
             self._excess_col: p_excess.copy(),
         }
+        if multiplier is not None:
+            out["routing_multiplier"] = multiplier
+        if self.remaining_excess_output:
+            out["rdii_remaining_excess"] = p_excess * np.maximum(0.0, 1.0 - self.routed_fraction(n))
         out.update(components)
         return out
+
+    def _effective_multiplier(self, n: int) -> np.ndarray | None:
+        """Clipped excess multiplier of the scaled pathways, or ``None`` without scaling."""
+        if not self.scaled_pathways:
+            return None
+        multiplier = self._multiplier
+        if multiplier is None:
+            raise RuntimeError("Bind routing_multiplier before predicting scaled RDII pathways")
+        if multiplier.shape != (n,):
+            raise ValueError(f"routing_multiplier length {multiplier.shape} does not match {n} steps")
+        R = [self.get_scalar_parameter(f"R_{i}").value for i in range(1, self.n_components + 1)]
+        scaled = sum(R[i - 1] for i in self.scaled_pathways)
+        if scaled > 0.0:
+            limit = max(0.0, 1.0 - (sum(R) - scaled)) / scaled
+            multiplier = np.minimum(multiplier, limit)
+        return np.array(multiplier, dtype=float)
+
+    def _pathway_flows(self, p_excess: np.ndarray) -> tuple[list[np.ndarray], np.ndarray | None]:
+        """``R_i`` times each kernel convolved with its (possibly scaled) excess, and the multiplier."""
+        n = len(p_excess)
+        multiplier = self._effective_multiplier(n)
+        scaled_excess = None if multiplier is None else p_excess * multiplier
+        parts = []
+        for i, uh in enumerate(self._uh_components, 1):
+            R_i = self.get_scalar_parameter(f"R_{i}").value
+            source = scaled_excess if scaled_excess is not None and i in self.scaled_pathways else p_excess
+            parts.append(R_i * convolve_causal(source, uh.get_kernel(self._dt_hours), n_out=n))
+        return parts, multiplier
+
+    def routed_fraction(self, n: int) -> float | np.ndarray:
+        """Fraction of each step's excess entering routing: ``ΣR_i``, or per step when scaled."""
+        R = [self.get_scalar_parameter(f"R_{i}").value for i in range(1, self.n_components + 1)]
+        multiplier = self._effective_multiplier(n)
+        if multiplier is None:
+            return sum(R)
+        scaled = sum(R[i - 1] for i in self.scaled_pathways)
+        return (sum(R) - scaled) + multiplier * scaled
 
     def _trace_arrays(self, outputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         """Flow of each unit hydrograph (summing to ``rdii_cfs``) and the abstraction model's trace."""
         p_excess = np.asarray(outputs[self._excess_col], dtype=float)
-        n = len(p_excess)
         scale = self.get_scalar_parameter("area_acres").value * self._depth_to_cfs
         trace: dict[str, np.ndarray] = {}
-        for i, uh in enumerate(self._uh_components, 1):
-            name = f"rdii_component_{i}"
-            if name in outputs:  # already returned with component_outputs=True
-                trace[name] = outputs[name]
-                continue
-            R_i = self.get_scalar_parameter(f"R_{i}").value
-            trace[name] = R_i * convolve_causal(p_excess, uh.get_kernel(self._dt_hours), n_out=n) * scale
+        names = [f"rdii_component_{i}" for i in range(1, self.n_components + 1)]
+        if not all(name in outputs for name in names):  # not returned with component_outputs=True
+            parts, _ = self._pathway_flows(p_excess)
+            trace.update({name: part * scale for name, part in zip(names, parts)})
+        else:
+            trace.update({name: outputs[name] for name in names})
         ia_fields = self._ia_model.trace_field_names
         if ia_fields:
             ia_trace = self._ia_model._trace_arrays({"datetime": outputs["datetime"], self._excess_col: p_excess})
@@ -515,11 +594,9 @@ class RDIIModel(IModel):
         }
 
         total = np.zeros(n, dtype=float)
-        for i, uh in enumerate(self._uh_components, 1):
-            R_i = self.get_scalar_parameter(f"R_{i}").value
-            kernel = uh.get_kernel(self._dt_hours)
-            conv = convolve_causal(p_excess, kernel, n_out=n)
-            component_cfs = np.clip(R_i * conv, 0.0, None) * area_acres * self._depth_to_cfs
+        parts, _ = self._pathway_flows(p_excess)
+        for i, part in enumerate(parts, 1):
+            component_cfs = np.clip(part, 0.0, None) * area_acres * self._depth_to_cfs
             out[f"rdii_component_{i}"] = component_cfs
             total += component_cfs
 

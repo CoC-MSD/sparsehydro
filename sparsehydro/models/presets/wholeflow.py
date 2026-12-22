@@ -38,11 +38,12 @@ import pandas as pd
 from ..abstraction import ExternalExcess, SoilGroundwaterStore
 from ..baseflow import (
     CenteredWeeklyPattern,
-    CenteredWeeklyPatternModel,
+    FourierSeasonalPattern,
     ObservedBackground,
     ObservedBackgroundModel,
     SanitaryTemplate,
     SanitaryTemplateModel,
+    sanitary_baseline_model,
 )
 from ..base import IModel
 from ..composite import CompositeModel
@@ -299,9 +300,9 @@ def pattern_init_rtk(n_triangles: int) -> tuple[tuple[float, float, float], ...]
 
 @registry.register
 class PatternWholeFlowModel(WholeFlowPreset):
-    """Centered weekly sanitary pattern + snow + soil/groundwater store + RTK RDII.
+    """Fitted sanitary pattern + snow + soil/groundwater store + RTK RDII.
 
-    :param pattern: Fitted hourly/weekday anomalies.
+    :param pattern: Fitted hourly/weekday anomalies or Fourier seasonalities.
     :param area_acres: Contributing area.
     :param dt_hours: Model time step [hr].
     :param sanitary_mean_cfs: Initial sanitary mean [cfs].
@@ -315,7 +316,7 @@ class PatternWholeFlowModel(WholeFlowPreset):
     model_name = "wholeflow-pattern-joint"
 
     def __init__(
-        self, pattern: CenteredWeeklyPattern, area_acres: float, dt_hours: float,
+        self, pattern: CenteredWeeklyPattern | FourierSeasonalPattern, area_acres: float, dt_hours: float,
         sanitary_mean_cfs: float, sanitary_upper_cfs: float, *, snow_config: SnowConfig | None = None,
         calibrate_snow: bool = False,
         groundwater_enabled: bool = True, n_triangles: int = 3,
@@ -336,7 +337,7 @@ class PatternWholeFlowModel(WholeFlowPreset):
         self.observed_background = observed_background
         background = (ObservedBackgroundModel(observed_background)
                       if observed_background is not None else None)
-        baseline = CenteredWeeklyPatternModel(
+        baseline = sanitary_baseline_model(
             pattern, sanitary_mean_cfs, sanitary_upper_cfs,
             level_from_input=observed_background is not None,
             level_floor_cfs=(min(observed_background.flow_cfs)

@@ -427,6 +427,51 @@ Abstraction Stores
    :members:
    :show-inheritance:
 
+.. automodule:: sparsehydro.models.abstraction.wetness
+   :members:
+   :show-inheritance:
+
+.. automodule:: sparsehydro.models.abstraction.wetness_gwi
+   :members:
+   :show-inheritance:
+
+Both models can be built by :func:`~sparsehydro.configuration.build_component`
+without a study package. For example, these components can share a composite
+that routes excess through RDII and sends the remainder to GWI:
+
+.. code-block:: yaml
+
+   type: composite
+   components:
+     wetness: {type: wetness-index}
+     rdii:
+       type: rdii
+       excess: data.p_excess_in
+       scaled_pathways: [2]
+       remaining_excess_output: true
+     gwi:
+       type: wetness-gwi
+       area_acres: 5.0
+       dt_hours: 1.0
+       config:
+         wetness_start_in: 0.5
+         wetness_full_in: 2.0
+   bindings:
+     rdii.routing_multiplier: wetness.wetness
+     gwi.liquid_input_in: data.rainfall_in
+     gwi.available_excess_in: rdii.rdii_remaining_excess
+   outputs:
+     rdii_cfs: rdii.rdii_cfs
+     gwi_cfs: gwi.gwi_cfs
+
+Use ``temperature_c`` with ``WetnessIndex`` and the GWI temperature gate.
+If snow is modeled, bind both wetness inputs to liquid precipitation plus
+melt. For the joint wetness/temperature GWI gate, omit the inch thresholds,
+bind GWI to excess *before* RDII, and share the ``R_i`` parameters with RDII
+(``n_rdii_pathways`` must match the routing count). With
+``config.shared_pool: true``, bind the last RDII pathway's multiplier to
+``gwi.slow_rdii_multiplier`` instead of ``wetness.wetness``.
+
 Forcing
 ~~~~~~~
 
@@ -447,10 +492,24 @@ example from :func:`~sparsehydro.calibration.splits.masks.dry_weather_mask`), an
 .. automodule:: sparsehydro.models.baseflow.components
    :members:
    :show-inheritance:
+   :exclude-members: FourierSeasonalityModel
 
 .. automodule:: sparsehydro.models.baseflow.fitting
    :members:
    :show-inheritance:
+
+Fourier sanitary baseline
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Use :func:`~sparsehydro.models.baseflow.fitting.estimate_fourier_sanitary_shapes`
+to fit Fourier seasonalities from training dry-weather rows while retaining
+the empirical event-detection reference. The fitted pattern can be passed
+to :meth:`~sparsehydro.studies.msdgc.settings.StudySettings.build_model` or
+used directly with :class:`~sparsehydro.models.baseflow.fourier.FourierSeasonalityModel`.
+
+.. automodule:: sparsehydro.models.baseflow.fourier
+   :members:
+   :imported-members:
 
 Presets
 ~~~~~~~
