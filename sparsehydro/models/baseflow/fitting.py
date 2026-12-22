@@ -9,8 +9,9 @@ component reads observed flow while predicting.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import cast
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -21,25 +22,27 @@ from ._shapes import (
     SanitaryTemplate,
     validate_background_options,
 )
+from .fourier import FourierSeasonalPattern, fit_fourier_seasonalities, resolve_seasonalities
 
-__all__ = ["PatternEstimate", "estimate_observed_background", "estimate_sanitary_level",
+__all__ = ["PatternEstimate", "estimate_fourier_sanitary_shapes", "estimate_observed_background", "estimate_sanitary_level",
            "estimate_sanitary_shapes", "estimate_sanitary_template", "profile_slot_levels",
            "slot_of_week"]
 
 
 @dataclass
 class PatternEstimate:
-    pattern: CenteredWeeklyPattern
+    pattern: CenteredWeeklyPattern | FourierSeasonalPattern
     detection_baseline_cfs: np.ndarray
     coverage: pd.DataFrame
+    notes: dict[str, str] = field(default_factory=dict)
 
 
 def estimate_observed_background(
-    data: pd.DataFrame, eligible: np.ndarray, pattern: CenteredWeeklyPattern, *,
+    data: pd.DataFrame, eligible: np.ndarray, pattern: CenteredWeeklyPattern | FourierSeasonalPattern, *,
     window_days: int = 21, minimum_days: int = 3, max_gap_days: int = 45,
     endpoint_hold_days: int = 0,
 ) -> ObservedBackground:
-    """Smooth daily training-dry means after removing the frozen weekly anomalies.
+    """Smooth daily training-dry means after removing the frozen seasonal shape.
 
     Anchors exist only on observed eligible days, not in empty rolling windows.
     Smoothing never bridges a source gap exceeding max_gap_days. The window and
@@ -54,8 +57,8 @@ def estimate_observed_background(
         raise ValueError("Background fitting requires aligned boolean eligibility and ordered timestamps")
     if not np.isfinite(q[mask]).all() or np.any(q[mask] < 0):
         raise ValueError("Background fitting requires finite nonnegative training dry-weather flow")
-    h, d = pattern.components(t)
-    daily = pd.Series(np.where(mask, q - h - d, np.nan), index=t).resample("D").mean().dropna()
+    level = pattern.deseasonalize(t, q)
+    daily = pd.Series(np.where(mask, level, np.nan), index=t).resample("D").mean().dropna()
     segments = daily.index.to_series().diff().gt(pd.Timedelta(days=max_gap_days)).cumsum()
     slow = pd.concat([
         group.rolling(f"{window_days}D", center=True, min_periods=minimum_days).mean()
@@ -127,6 +130,48 @@ def estimate_sanitary_shapes(data: pd.DataFrame, eligible: np.ndarray) -> Patter
         "eligible": mask, "shape_fit": fit,
     }).groupby(["month", "weekday", "hour"]).sum().reset_index()
     return PatternEstimate(pattern, reference, coverage)
+
+
+def estimate_fourier_sanitary_shapes(
+    data: pd.DataFrame, eligible: np.ndarray, seasonalities: Mapping[str, Mapping[str, Any]], *,
+    trend: str = "flat", prior_scale: float = 10.0, mode: str = "additive",
+    trend_window_days: int = 21, trend_minimum_days: int = 3,
+) -> PatternEstimate:
+    """Fit Prophet-style seasonalities (:mod:`.fourier`) on training dry flow only.
+
+    :param seasonalities: Settings per seasonality; see
+        :func:`~.fourier.resolve_seasonalities`.
+    :param trend: Level assumed while fitting; match how the model is levelled.
+        ``"flat"``: a constant (calibrated sanitary mean). ``"rolling"``: the
+        centered *trend_window_days* mean of eligible daily flow (observed
+        background); seasonalities longer than that window are then excluded.
+    :param prior_scale: Default ``Normal(0, prior_scale)`` coefficient prior.
+    :param mode: Default ``"additive"`` or ``"multiplicative"``.
+
+    The empirical event-detection reference is kept, so switching shapes never
+    changes the event windows.
+    """
+    if trend not in ("flat", "rolling"):
+        raise ValueError("trend must be 'flat' or 'rolling'")
+    reference = estimate_sanitary_shapes(data, eligible)
+    mask = np.asarray(eligible, dtype=bool)
+    t = pd.DatetimeIndex(data["datetime"])
+    q = data["flow_cfs"].to_numpy(dtype=float)
+    level = None
+    if trend == "rolling":
+        daily = pd.Series(np.where(mask, q, np.nan), index=t).resample("D").mean()
+        slow = daily.rolling(trend_window_days, center=True, min_periods=trend_minimum_days).mean()
+        level = slow.reindex(t.normalize()).to_numpy()
+        mask = mask & np.isfinite(level) & (level > 0)
+    specs, notes = resolve_seasonalities(
+        seasonalities, t[mask], prior_scale=prior_scale, mode=mode,
+        max_period_days=trend_window_days / 2 if trend == "rolling" else None)
+    pattern = fit_fourier_seasonalities(t[mask], q[mask], specs,
+                                        trend_cfs=None if level is None else level[mask])
+    coverage = reference.coverage.drop(columns="shape_fit").assign(
+        shape_fit=pd.DataFrame({"month": t.month, "weekday": t.dayofweek, "hour": t.hour, "fit": mask})
+        .groupby(["month", "weekday", "hour"])["fit"].sum().to_numpy())
+    return PatternEstimate(pattern, reference.detection_baseline_cfs, coverage, notes)
 
 
 def _dry_rows(

@@ -258,7 +258,7 @@ def build_pattern_model(
         raise RuntimeError("Numba acceleration is unavailable; use the sparsehydro environment.")
     pattern = shape_fit.pattern
     upper = simulation["SANITARY_UPPER_MULTIPLIER"] * odwf_cfs
-    start = max(.75 * odwf_cfs, -min(pattern.hourly) - min(pattern.weekday) + 1e-6)
+    start = max(.75 * odwf_cfs, pattern.minimum_level_cfs() + 1e-6)
     background = None
     if modules.uses_observed_background:
         background = estimate_observed_background(
@@ -293,7 +293,7 @@ def build_pattern_model(
           f"nogil={options.get('nogil', False)}; fastmath={options.get('fastmath', False)}")
     count = sum(model.get_scalar_parameter(n).calibrate for n in model.scalar_parameter_names)
     logger.info("%s", f"{count} optimized scalars; GWI={model.groundwater_enabled}; "
-          f"RTK pathways={model.n_triangles}; 29 shapes estimated separately.")
+          f"RTK pathways={model.n_triangles}; {pattern.degrees_of_freedom} shape coefficients estimated separately.")
     area = model.get_scalar_parameter("area_acres")
     logger.info("%s", f"Area: initial={area.value:g} acres, bounds=({area.lower_bound:g}, {area.upper_bound:g}), "
           f"calibrated={area.calibrate}")

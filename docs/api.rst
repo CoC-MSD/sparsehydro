@@ -492,10 +492,24 @@ example from :func:`~sparsehydro.calibration.splits.masks.dry_weather_mask`), an
 .. automodule:: sparsehydro.models.baseflow.components
    :members:
    :show-inheritance:
+   :exclude-members: FourierSeasonalityModel
 
 .. automodule:: sparsehydro.models.baseflow.fitting
    :members:
    :show-inheritance:
+
+Fourier sanitary baseline
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Use :func:`~sparsehydro.models.baseflow.fitting.estimate_fourier_sanitary_shapes`
+to fit Fourier seasonalities from training dry-weather rows while retaining
+the empirical event-detection reference. The fitted pattern can be passed
+to :meth:`~sparsehydro.studies.msdgc.settings.StudySettings.build_model` or
+used directly with :class:`~sparsehydro.models.baseflow.fourier.FourierSeasonalityModel`.
+
+.. automodule:: sparsehydro.models.baseflow.fourier
+   :members:
+   :imported-members:
 
 Presets
 ~~~~~~~
