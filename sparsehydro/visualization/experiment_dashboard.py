@@ -7,10 +7,13 @@ from base64 import b64encode
 import re
 from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from warnings import warn
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import plotly.io as pio
 from plotly.subplots import make_subplots
 
 from .report import report_figure
@@ -625,9 +628,25 @@ document.querySelectorAll('[data-plot-selector]').forEach(select => {{
         directory.mkdir(exist_ok=True)
         if rmse_figure is None:
             (directory / "rmse.jpg").unlink(missing_ok=True)
-        for name, figure in images.items():
-            image = report_figure(figure, one_to_one=name == "event_agreement") if report_style else figure
-            image.write_image(directory / f"{name}.jpg",
-                              width=image.layout.width if report_style else 1500,
-                              height=image.layout.height or 700, scale=2)
+        figures = [report_figure(fig, one_to_one=name == "event_agreement") if report_style else fig
+                   for name, fig in images.items()]
+        # One browser session per report. Stage files so old plots cannot mask a failed export.
+        with TemporaryDirectory(dir=directory) as staging:
+            files = [Path(staging) / f"{name}.jpg" for name in images]
+            widths = [fig.layout.width if report_style else 1500 for fig in figures]
+            heights = [fig.layout.height or 700 for fig in figures]
+            try:
+                if hasattr(pio, "write_images"):
+                    pio.write_images(figures, files, width=widths, height=heights, scale=2)
+                else:  # Plotly 5
+                    for fig, file, width, height in zip(figures, files, widths, heights):
+                        fig.write_image(file, width=width, height=height, scale=2)
+            except RuntimeError as exc:
+                if "Couldn't close or kill browser subprocess" not in str(exc) or not all(
+                    file.is_file() and file.read_bytes().endswith(b"\xff\xd9") for file in files
+                ):
+                    raise
+                warn("All JPEGs were written, but Kaleido could not shut down its browser.", RuntimeWarning)
+            for file in files:
+                file.replace(directory / file.name)
     return path

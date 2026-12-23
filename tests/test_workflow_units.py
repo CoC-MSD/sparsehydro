@@ -205,7 +205,9 @@ def test_dashboard_embeds_notebook_fit_with_event_windows(tmp_path, canonical):
     assert all(f'"text":"E{id_}"' in html for id_ in events.event_id)
 
 
-def test_report_package_keeps_only_dashboard_csvs_and_plot_images(tmp_path):
+@pytest.mark.parametrize("shutdown_error", [False, True])
+def test_report_package_keeps_only_dashboard_csvs_and_plot_images(tmp_path, shutdown_error):
+    from contextlib import nullcontext
     from plotly.graph_objects import Figure
 
     frame = pd.DataFrame({
@@ -213,16 +215,22 @@ def test_report_package_keeps_only_dashboard_csvs_and_plot_images(tmp_path):
         "event_id": 1, "rainfall_in": 0.1, "observed_cfs": np.arange(1., 13.),
         "simulated_cfs": np.arange(2., 14.), "is_calibration": True, "is_validation": False,
     })
-    def save_jpeg(self, path, **kwargs):
-        Path(path).write_bytes(b"jpeg fixture")
+    def save_jpegs(figures, files, **kwargs):
+        assert len(figures) == len(files) == 4
+        for file in files:
+            file.write_bytes(b"\xff\xd8jpeg fixture\xff\xd9")
+        if shutdown_error:
+            raise RuntimeError("Couldn't close or kill browser subprocess")
 
-    with patch.object(Figure, "write_image", save_jpeg):
+    warning = pytest.warns(RuntimeWarning, match="Kaleido") if shutdown_error else nullcontext()
+    with patch("plotly.io.write_images", side_effect=save_jpegs, create=True) as batch, warning:
         dashboard = write_calibration_dashboard(
             tmp_path, frame, pd.DataFrame({"R": [0.2]}), hydrology="RTK", optimizer="DE",
             seconds=1, evaluations=1, progress=pd.DataFrame({"evaluations": [1], "rmse": [1.0]}),
             flow_basis="rdii", report_plots={"detected_events": Figure()},
             dashboard_title="Example SWMM & RDII",
         )
+    batch.assert_called_once()
     assert {p.name for p in tmp_path.glob("*.html")} == {"dashboard.html"}
     assert {p.name for p in tmp_path.iterdir() if p.is_dir()} == {"plots"}
     assert {p.stem for p in (tmp_path / "plots").glob("*.jpg")} == {
