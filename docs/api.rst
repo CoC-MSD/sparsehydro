@@ -596,10 +596,10 @@ and return a :class:`~sparsehydro.calibration.result.CalibrationResult`.
    * - Class
      - Algorithm
      - Extra dep
-   * - :class:`~sparsehydro.calibration.solvers.nsga2.PymooSolver`
+   * - :class:`~sparsehydro.calibration.solvers.pymoo.PymooSolver`
      - Compatible pymoo algorithms, defaulting to differential evolution
      - ``pymoo``
-   * - :class:`~sparsehydro.calibration.solvers.nsga2.NSGAIISolver`
+   * - :class:`~sparsehydro.calibration.solvers.pymoo.NSGAIISolver`
      - NSGA-II (pymoo)
      - ``pymoo``
    * - :class:`~sparsehydro.calibration.solvers.scipy_solver.ScipySolver`
@@ -633,7 +633,7 @@ Requires ``pymoo``:
 
    pip install pymoo
 
-.. automodule:: sparsehydro.calibration.solvers.nsga2
+.. automodule:: sparsehydro.calibration.solvers.pymoo
    :members:
    :show-inheritance:
 

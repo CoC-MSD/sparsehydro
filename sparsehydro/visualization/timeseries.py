@@ -35,6 +35,8 @@ try:
     # plot_timeseries
     # ------------------------------------------------------------------
 
+    from .report import report_figure
+
     def plot_timeseries(
         datetime,
         rainfall_mm: np.ndarray,
@@ -43,6 +45,8 @@ try:
         title: str = "Model Time Series",
         rainfall_label: str = "Rainfall [mm]",
         flow_label: str = "Flow",
+        *,
+        report_style: bool = False,
     ) -> go.Figure:
         """Dual-axis time series: rainfall (top) and flow (bottom).
 
@@ -65,6 +69,8 @@ try:
         :type flow_label: str
         :returns: Plotly Figure with 2 rows, shared X-axis.
         :rtype: plotly.graph_objects.Figure
+
+        :param report_style: Use report typography and spacing.
         """
         fig = make_subplots(
             rows=2,
@@ -122,7 +128,7 @@ try:
             legend=dict(x=0.01, y=0.45, bgcolor="rgba(255,255,255,0.7)"),
             hovermode="x unified",
         )
-        return fig
+        return report_figure(fig) if report_style else fig
 
     # ------------------------------------------------------------------
     # plot_residuals_scatter

@@ -876,4 +876,4 @@ See the :ref:`API Reference <api-reference>` for complete documentation of
 :class:`~sparsehydro.rdii.initial_abstraction.IAModel`,
 :class:`~sparsehydro.rdii.rtk_triangle.RTKTriangle`,
 :class:`~sparsehydro.calibration.problem.CalibrationProblem`, and
-:class:`~sparsehydro.calibration.solvers.nsga2.NSGAIISolver`.
+:class:`~sparsehydro.calibration.solvers.pymoo.NSGAIISolver`.

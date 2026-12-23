@@ -1,7 +1,7 @@
 """sparsehydro.calibration.solvers — solver abstractions and implementations."""
 
 from .base import ISolver
-from .nsga2 import NSGAIISolver, PymooSolver
+from .pymoo import NSGAIISolver, PymooSolver
 from .platypus_solver import ParticleSwarmSolver, PlatypusSolver
 from .scipy_solver import ScipySolver
 

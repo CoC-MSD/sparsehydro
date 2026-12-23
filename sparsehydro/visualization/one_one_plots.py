@@ -529,6 +529,8 @@ def _fmt(value: float, digits: int = 3) -> str:
     return f"{value:.{digits}f}" if np.isfinite(value) else "undefined"
 
 
+from .report import report_figure
+
 def make_figure(
     events: pd.DataFrame,
     experiment: str,
@@ -537,6 +539,7 @@ def make_figure(
     *,
     show_density: bool = False,
     flow_units: str = "cfs",
+    report_style: bool = False,
 ) -> go.Figure:
     """Equal-scale one-to-one plots. Density is optional, not a statistical test.
 
@@ -553,6 +556,8 @@ def make_figure(
     :type show_density: bool
     :returns: Four-panel event agreement figure.
     :rtype: plotly.graph_objects.Figure
+
+    :param report_style: Use report typography and spacing.
     """
     axis_max = axis_max or {}
     unknown = set(axis_max).difference(panel[0] for panel in PANELS)
@@ -647,6 +652,6 @@ def make_figure(
         legend={"orientation": "h", "x": 0.5, "xanchor": "center", "y": -0.10, "yanchor": "top"},
         margin={"l": 80, "r": 45, "t": 130, "b": 120},
     )
-    return figure
+    return report_figure(figure, one_to_one=True) if report_style else figure
 
 

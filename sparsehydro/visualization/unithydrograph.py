@@ -172,6 +172,8 @@ def _add_event_bands(fig, events, rows, show_label=True, label_row=1, opacity=0.
     fig.update_layout(shapes=shapes, annotations=annotations)
 
 
+from .report import report_figure
+
 def plot_rainfall_flow_with_events(
     rain_stormflow: pd.DataFrame,
     events: list[EventRecord],
@@ -180,6 +182,7 @@ def plot_rainfall_flow_with_events(
     flow_label: str = "Stormflow (cfs)",
     *,
     native_rainfall: pd.Series | None = None,
+    report_style: bool = False,
 ) -> go.Figure:
     """Two-panel timeseries: top = inverted rainfall bars, bottom = stormflow.
 
@@ -198,6 +201,8 @@ def plot_rainfall_flow_with_events(
     :param native_rainfall: Optional unaggregated depths indexed by their original timestamps.
     :returns: Two-row Plotly Figure with rainfall and stormflow panels.
     :rtype: plotly.graph_objects.Figure
+
+    :param report_style: Use report typography and spacing.
     """
     df = rain_stormflow.copy()
     df["datetime"] = pd.to_datetime(df["datetime"])
@@ -249,7 +254,7 @@ def plot_rainfall_flow_with_events(
                      rangeslider={"visible": True, "thickness": 0.05})
     fig.update_layout(title={"text": title, "x": 0.5}, hovermode="x unified",
                       legend={"orientation": "h", "y": -0.15}, height=600)
-    return fig
+    return report_figure(fig) if report_style else fig
 
 
 def plot_filter_signals(

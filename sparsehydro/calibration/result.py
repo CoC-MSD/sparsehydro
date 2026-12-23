@@ -17,7 +17,7 @@ import pandas as pd
 
 
 GenerationRecord = namedtuple(
-    "GenerationRecord", ["generation", "X", "F", "n_pareto"]
+    "GenerationRecord", ["generation", "X", "F", "n_pareto", "n_evals"], defaults=[None]
 )
 """Per-generation snapshot of the optimizer population.
 
@@ -29,6 +29,7 @@ GenerationRecord = namedtuple(
 :type F: numpy.ndarray
 :param n_pareto: Number of Pareto-dominant solutions in this generation.
 :type n_pareto: int
+:param n_evals: Cumulative evaluations when reported by the solver.
 """
 
 

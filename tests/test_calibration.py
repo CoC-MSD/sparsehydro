@@ -860,7 +860,7 @@ class TestNSGAIISolver(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from sparsehydro.calibration.solvers.nsga2 import NSGAIISolver
+        from sparsehydro.calibration.solvers.pymoo import NSGAIISolver
         cls.NSGAIISolver = NSGAIISolver
         cls.problem, cls.observed, cls.slope, cls.intercept = \
             _make_linear_model_and_problem()

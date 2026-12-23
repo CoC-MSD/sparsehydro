@@ -18,16 +18,19 @@ class SWMMTorchSolver(AdamSolver):
     Set exact=False to use the inherited surrogate calibration on its own.
     Use search="global" to search the physical bounds without an Adam warm start.
 
+    :param pop_size: Candidates per population, overriding batch_size.
+    :param n_gen: Generations, overriding rounds.
     :param rounds: Refinement limit, or None for global search stopped by a callback.
     :type rounds: int or None
     """
 
     def __init__(self, *, exact=True, initial=None, short_peak_seconds=None,
-                 batch_size=384, rounds=12, search="local", **kwargs):
+                 batch_size=384, rounds=12, search="local", pop_size=None, n_gen=None, **kwargs):
         super().__init__(**({"surrogate": True, "starts": 4, "steps": 8,
                              "initial_spread": .04} | kwargs))
         self.refinement = dict(exact=exact, initial=initial, short_peak_seconds=short_peak_seconds,
-                               batch_size=batch_size, rounds=rounds, search=search)
+                               batch_size=batch_size if pop_size is None else pop_size,
+                               rounds=rounds if n_gen is None else n_gen, search=search)
 
     def solve(self, problem, **kwargs):
         options = {name: kwargs.pop(name, default) for name, default in self.refinement.items()}
@@ -282,7 +285,7 @@ class SWMMTorchSolver(AdamSolver):
                 populations[j] = combined[ids], losses[ids]
                 if not global_search and losses[ids[0]] < best_score**2:
                     accept(combined[ids[0]])
-            history.append(GenerationRecord(generation, best_x[None].copy(), np.array([[best_score]]), 1))
+            history.append(GenerationRecord(generation, best_x[None].copy(), np.array([[best_score]]), 1, evaluations))
             if progress is not None:
                 progress(dict(generation=generation, n_evals=evaluations, n_pareto=1,
                               pareto_F=history[-1].F, objective_names=problem.objective_names,

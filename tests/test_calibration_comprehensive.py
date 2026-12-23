@@ -747,7 +747,7 @@ class TestNSGAIISolverAdditional(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from sparsehydro.calibration.solvers.nsga2 import NSGAIISolver
+        from sparsehydro.calibration.solvers.pymoo import NSGAIISolver
         cls.Solver = NSGAIISolver
         cls.problem = _make_problem()
         cls.problem_single = _make_problem(objectives=[MSE()])
@@ -1009,7 +1009,7 @@ class TestSolverConsistency(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from sparsehydro.calibration.solvers.nsga2 import NSGAIISolver
+        from sparsehydro.calibration.solvers.pymoo import NSGAIISolver
         from sparsehydro.calibration.solvers.scipy_solver import ScipySolver
         cls.problem = _make_problem(objectives=[MSE()])
         cls.NSGAIISolver = NSGAIISolver

@@ -123,13 +123,13 @@ try:
             gen = int(algorithm.n_gen)
             if isinstance(algorithm, DE):
                 F[~feasible] = np.inf
-            self.history.append(GenerationRecord(generation=gen, X=X, F=F, n_pareto=n_pareto))
 
             try:
                 n_evals = int(algorithm.evaluator.n_eval)
             except Exception:
                 n_evals = gen * len(X)
             self.n_evaluations = n_evals
+            self.history.append(GenerationRecord(gen, X, F, n_pareto, n_evals))
             self._progress_callback({
                 "generation": gen,
                 "n_evals": n_evals,

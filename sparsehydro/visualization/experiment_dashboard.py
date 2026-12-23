@@ -13,6 +13,8 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from .report import report_figure
+
 
 COLORS = ("#636efa", "#00cc96", "#ffa15a", "#ab63fa", "#19d3f3", "#ef553b")
 DASHES = ("solid", "dash", "dot", "dashdot", "longdash", "longdashdot")
@@ -283,8 +285,11 @@ def _msdgc_table(path: Path) -> str:
     )
 
 
-def plot_period_unit_hydrographs(parameters: pd.DataFrame) -> go.Figure:
-    """Plot the R-weighted RTK triangles on a linear hours axis for each period."""
+def plot_period_unit_hydrographs(parameters: pd.DataFrame, *, report_style: bool = False) -> go.Figure:
+    """Plot the R-weighted RTK triangles on a linear hours axis for each period.
+
+    :param report_style: Use report typography and spacing.
+    """
     figure = go.Figure()
     periods = {}
     for period, rows in parameters.groupby("period", sort=False):
@@ -316,14 +321,14 @@ def plot_period_unit_hydrographs(parameters: pd.DataFrame) -> go.Figure:
             for period, (label, end) in periods.items()
         ]
         figure.update_layout(updatemenus=[dict(x=1, xanchor="right", y=1.15, buttons=buttons)])
-    return figure
+    return report_figure(figure) if report_style else figure
 
 
 def write_calibration_dashboard(
     output, predictions, parameters, *, hydrology, optimizer, seconds, evaluations,
     progress=None, objective="RMSE", unit_hydrographs=None, flow_basis=None,
     flow_units="cfs", rainfall_units="in", calibration_figure=None, report_plots=None,
-    dashboard_title="SparseHydro Experiment Results",
+    dashboard_title="SparseHydro Experiment Results", report_style: bool = False,
 ) -> Path:
     """Export a fitted experiment using the standard dashboard layout.
 
@@ -346,6 +351,7 @@ def write_calibration_dashboard(
     :param calibration_figure: Optional prebuilt full-record calibration plot to embed unchanged.
     :param report_plots: Optional mapping of JPEG names to additional figures. Enables flat report exports and JPEGs.
     :param dashboard_title: Title shown in the page and browser tab.
+    :param report_style: Export report-styled JPGs alongside the dashboard.
     :returns: Path to the HTML dashboard.
     """
     from ..calibration.objectives import KGE, NashSutcliffe, RMSE
@@ -384,7 +390,7 @@ def write_calibration_dashboard(
                          nash_sutcliffe=NashSutcliffe().evaluate(observed, simulated),
                          kge=KGE().evaluate(observed, simulated)))
     pd.DataFrame(rows).to_csv(output / "metrics.csv", index=False)
-    flat = report_plots is not None
+    flat = report_plots is not None or report_style
     if progress is not None:
         directory = output if flat else output / "progress"
         directory.mkdir(exist_ok=True)
@@ -434,7 +440,7 @@ def write_calibration_dashboard(
     return build_dashboard(
         output, show_parameters=True, objective=objective, unit_hydrographs=unit_hydrographs,
         hydrographs=hydrographs, event_plots=event_plots, report_plots=report_plots,
-        images=images if flat else None, dashboard_title=dashboard_title,
+        images=images if flat else None, dashboard_title=dashboard_title, report_style=report_style,
     )
 
 
@@ -459,7 +465,7 @@ def _plot_views(group, plots):
 def build_dashboard(output: Path, *, show_parameters: bool = False,
                     objective: str = "RMSE", unit_hydrographs: go.Figure | None = None,
                     hydrographs=None, event_plots=None, report_plots=None, images=None,
-                    dashboard_title="SparseHydro Experiment Results") -> Path:
+                    dashboard_title="SparseHydro Experiment Results", report_style: bool = False) -> Path:
     """Create an HTML dashboard from standardized experiment artifacts.
 
     The directory must contain ``metrics.csv`` and the comparison/progress
@@ -470,6 +476,7 @@ def build_dashboard(output: Path, *, show_parameters: bool = False,
     :param show_parameters: Show parameters.csv before performance panels.
     :param objective: Label for the calibration objective.
     :param unit_hydrographs: Optional fitted unit hydrograph overlay.
+    :param report_style: Apply report styling to the exported JPGs.
     :returns: Path to the generated ``dashboard.html``.
     :rtype: pathlib.Path
     :raises FileNotFoundError: If the required metrics file is absent.
@@ -619,5 +626,8 @@ document.querySelectorAll('[data-plot-selector]').forEach(select => {{
         if rmse_figure is None:
             (directory / "rmse.jpg").unlink(missing_ok=True)
         for name, figure in images.items():
-            figure.write_image(directory / f"{name}.jpg", width=1500, height=figure.layout.height or 700, scale=2)
+            image = report_figure(figure, one_to_one=name == "event_agreement") if report_style else figure
+            image.write_image(directory / f"{name}.jpg",
+                              width=image.layout.width if report_style else 1500,
+                              height=image.layout.height or 700, scale=2)
     return path
