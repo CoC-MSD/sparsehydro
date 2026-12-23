@@ -94,9 +94,7 @@ intentional. The main `SparseHydro` checkout is unaffected. To bring selected
 work into the main branch, review and merge or cherry-pick the experiment
 branch rather than copying an entire executed notebook with its outputs.
 
-The generated HTML files under `sparsehydro/notebooks/artifacts/` are existing
-visualization artifacts. Treat newly generated artifacts as local unless the
-project explicitly needs them versioned.
+Keep generated reports and notebook outputs in ../local_experiments/ outside the checkout.
 
 ## Returning to the Main Checkout
 

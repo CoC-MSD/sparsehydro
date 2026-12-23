@@ -10,9 +10,15 @@ build/
 .eggs/
 *.whl
 
-# Virtual environments
+# Local experiments and generated output
 .cache/
+/experiments/
 /local_experiments/
+/legacy/
+artifacts/
+.ipynb_checkpoints/
+
+# Virtual environments
 .venv/
 venv/
 env/
@@ -20,6 +26,8 @@ env/
 
 # Testing / coverage
 .pytest_cache/
+.pytest-*/
+pytest_out.txt
 .coverage
 coverage.xml
 htmlcov/
@@ -46,5 +54,3 @@ ayyeka_auth.py
 flowfinity_auth.py
 csvagent.json
 *.secrets.json
-
-experiments/**

@@ -1,6 +1,6 @@
 """Visualization module tests — all functions called with synthetic data.
 
-Artifacts (HTML files) are written to ``tests/artifacts/visualization/`` for
+Artifacts (HTML files) are written to ``../local_experiments/visualization/`` for
 manual review in a browser.  The directory is created automatically.
 
 Run:
@@ -20,7 +20,7 @@ import pytest
 # Artifact output directory
 # ---------------------------------------------------------------------------
 
-ARTIFACTS = pathlib.Path(__file__).parent / "artifacts" / "visualization"
+ARTIFACTS = pathlib.Path(__file__).resolve().parents[2] / "local_experiments" / "visualization"
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------------------------

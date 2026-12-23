@@ -87,6 +87,3 @@ initialize three triangles, fit with Adam, and plot held-out predictions. It als
 shows how to supply any positive number of triangles through `uh_components`.
 Run every cell; there is no saved-result replay or experiment-module dependency.
 The small fitting budget demonstrates usage rather than claiming convergence.
-
-[Archived notebooks](../experiments/notebooks/README.md) preserve the previous
-benchmark/report notebooks and their experiment-specific dependencies.

@@ -116,8 +116,6 @@ test set. Both calibration and validation RMSE are plotted every epoch. Run all
 cells to perform a fresh fit. `storm_tail_mask` is model-independent and can
 apply the same windows to any hydrologic model.
 
-Previous comparison/report notebooks are preserved in the
-[experiment archive](../experiments/notebooks/README.md).
 
 Implementation references: [PyTorch LSTM](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html),
 [Dropout](https://docs.pytorch.org/docs/stable/generated/torch.nn.Dropout.html),
