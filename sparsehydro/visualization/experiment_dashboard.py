@@ -309,6 +309,14 @@ def plot_period_unit_hydrographs(parameters: pd.DataFrame, *, report_style: bool
                 hovertemplate="%{x:.3g} hr<br>%{y:.4g} 1/hr",
             )
 
+        if len(rows) > 1:
+            triangles = figure.data[-len(rows):]
+            hours = sorted({x for trace in triangles for x in trace.x})
+            response = sum(np.interp(hours, trace.x, trace.y, right=0) for trace in triangles)
+            figure.add_scatter(x=hours, y=response, mode="lines", name="Composite",
+                               line=dict(color="#172554", width=3, dash="dash"),
+                               visible=len(periods) == 1, meta=str(period))
+
     title = "RTK Unit Hydrographs"
     figure.update_layout(title=title, xaxis_title="Time (Hours)", xaxis_type="linear",
                          yaxis_title="Response (1/hr)", hovermode="closest")
@@ -330,8 +338,8 @@ def plot_period_unit_hydrographs(parameters: pd.DataFrame, *, report_style: bool
 def write_calibration_dashboard(
     output, predictions, parameters, *, hydrology, optimizer, seconds, evaluations,
     progress=None, objective="RMSE", unit_hydrographs=None, flow_basis=None,
-    flow_units="cfs", rainfall_units="in", calibration_figure=None, report_plots=None,
-    dashboard_title="SparseHydro Experiment Results", report_style: bool = False,
+    flow_units="cfs", rainfall_units="in", calibration_figure=None, report_plots=None, event_figure=None,
+    dashboard_title="SparseHydro Experiment Results", report_style: bool = False, dashboard_path=None,
 ) -> Path:
     """Export a fitted experiment using the standard dashboard layout.
 
@@ -348,6 +356,7 @@ def write_calibration_dashboard(
         the best calibration objective at each checkpoint.
     :param objective: Name of the calibration objective.
     :param unit_hydrographs: Optional Plotly figure of fitted unit responses.
+    :param dashboard_path: Standalone HTML destination. Report-style JPEGs are saved alongside it.
     :param flow_basis: Optional event diagnostics flow basis, e.g. rdii.
     :param flow_units: Display and CSV flow units. Inputs and progress RMSE are in CFS.
     :param rainfall_units: Display and CSV rainfall units. Input depths are in inches.
@@ -393,7 +402,7 @@ def write_calibration_dashboard(
                          nash_sutcliffe=NashSutcliffe().evaluate(observed, simulated),
                          kge=KGE().evaluate(observed, simulated)))
     pd.DataFrame(rows).to_csv(output / "metrics.csv", index=False)
-    flat = report_plots is not None or report_style
+    flat = report_plots is not None or report_style or dashboard_path is not None
     if progress is not None:
         directory = output if flat else output / "progress"
         directory.mkdir(exist_ok=True)
@@ -403,7 +412,16 @@ def write_calibration_dashboard(
         views["validation"] = [(f"Held-Out Event {event}", frame.loc[splits[f"validation_{event}"]])
                                for event in events] or [("Held-Out Data", frame.loc[frame.is_validation])]
     hydrographs = {}
-    images = dict(report_plots or {})
+    # Preserve the notebook figures while avoiding a WebGL requirement in the report.
+    report_plots = dict(report_plots or {})
+    for name, fig in report_plots.items():
+        if any(trace.type == "scattergl" for trace in fig.data):
+            spec = fig.to_dict()
+            for trace in spec["data"]:
+                if trace["type"] == "scattergl":
+                    trace["type"] = "scatter"
+            report_plots[name] = go.Figure(spec, skip_invalid=True)
+    images = dict(report_plots)
     for split, panels in views.items():
         figures = []
         for index, (title, part) in enumerate(panels):
@@ -435,7 +453,7 @@ def write_calibration_dashboard(
         directory.mkdir(exist_ok=True)
         summary = summarize(diagnostics)
         summary.loc[summary.split.eq("calibration")].to_csv(directory / "msdgc_agreement_summary.csv", index=False)
-        agreement = make_figure(diagnostics, experiment, flow_units=flow_units)
+        agreement = event_figure if event_figure is not None else make_figure(diagnostics, experiment, flow_units=flow_units)
         event_plots[experiment] = _plot_html(agreement)
         images["event_agreement"] = agreement
         if not flat:
@@ -444,6 +462,7 @@ def write_calibration_dashboard(
         output, show_parameters=True, objective=objective, unit_hydrographs=unit_hydrographs,
         hydrographs=hydrographs, event_plots=event_plots, report_plots=report_plots,
         images=images if flat else None, dashboard_title=dashboard_title, report_style=report_style,
+        dashboard_path=dashboard_path,
     )
 
 
@@ -468,7 +487,7 @@ def _plot_views(group, plots):
 def build_dashboard(output: Path, *, show_parameters: bool = False,
                     objective: str = "RMSE", unit_hydrographs: go.Figure | None = None,
                     hydrographs=None, event_plots=None, report_plots=None, images=None,
-                    dashboard_title="SparseHydro Experiment Results", report_style: bool = False) -> Path:
+                    dashboard_title="SparseHydro Experiment Results", report_style: bool = False, dashboard_path=None) -> Path:
     """Create an HTML dashboard from standardized experiment artifacts.
 
     The directory must contain ``metrics.csv`` and the comparison/progress
@@ -479,6 +498,7 @@ def build_dashboard(output: Path, *, show_parameters: bool = False,
     :param show_parameters: Show parameters.csv before performance panels.
     :param objective: Label for the calibration objective.
     :param unit_hydrographs: Optional fitted unit hydrograph overlay.
+    :param dashboard_path: Standalone HTML destination. Report-style JPEGs are saved alongside it.
     :param report_style: Apply report styling to the exported JPGs.
     :returns: Path to the generated ``dashboard.html``.
     :rtype: pathlib.Path
@@ -552,12 +572,13 @@ def build_dashboard(output: Path, *, show_parameters: bool = False,
                        if not path.stem.endswith("all_de")}
     hydrograph_views = _plot_views("hydrograph", {key.capitalize(): plot for key, plot in hydrographs.items()})
     event_views = _plot_views("event", event_plots)
+    titles = {"disaggregation": "Dry-weather flow separation", "detected_events": "Event detection"}
     additional = "".join(
-        f'<section class="panel" id="plot-{escape(name)}">{_plot_html(figure)}</section>'
+        f'<section class="panel" id="plot-{escape(name)}"><h2>{escape(titles.get(name, name))}</h2>{_plot_html(figure)}</section>'
         for name, figure in (report_plots or {}).items()
     )
     additional_links = "".join(
-        f'<a href="#plot-{escape(name)}">{escape(name.replace("_", " ").title())}</a>'
+        f'<a href="#plot-{escape(name)}">{escape(titles.get(name, name.replace("_", " ").title()))}</a>'
         for name in (report_plots or {})
     )
     downloads = []
@@ -589,7 +610,7 @@ th,td{{padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
 @media(max-width:520px){{.stats{{grid-template-columns:1fr}}}}
 </style></head><body><div class="shell">
 <header><div><h1>{escape(dashboard_title)}</h1><p>{budget_label}-evaluation ceiling · {escape(objective)} calibration objective{validation_label}</p></div>
-<nav class="nav">{additional_links}<a href="#convergence">Convergence</a>{performance_link}<a href="#hydrographs">Hydrographs</a>{unit_link}<a href="#events">Event agreement</a></nav></header>
+<nav class="nav"><a href="#events">1:1 plots</a>{unit_link}<a href="#convergence">Convergence</a>{performance_link}<a href="#hydrographs">Hydrographs</a>{additional_links}</nav></header>
 {parameter_panel}
 <section class="stats">
 <div class="stat"><div class="label">Best calibration RMSE</div><div class="value">{best_cal.rmse:.3f}</div><div class="detail">{escape(best_cal.hydrology)} · {escape(best_cal.optimizer)} · {escape(flow_unit)}</div></div>
@@ -597,15 +618,15 @@ th,td{{padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
 <div class="stat"><div class="label">Best event-agreement score</div><div class="value">{cinci_value}</div><div class="detail">{escape(cinci_name)}</div></div>
 </section>
 <section class="panel" id="convergence">{progress}{convergence_table}</section>
+{additional}
 {unit_panel}
+<section class="panel" id="events"><h2>1:1 plots and event agreement</h2>{event_views}
+{_msdgc_table(msdgc_path)}</section>
 {performance}
 <section class="panel"><h2>All experiment metrics</h2>{_metrics_table(metrics)}</section>
 <section class="panel" id="hydrographs"><h2>Observed versus simulated</h2>
 {hydrograph_views}</section>
-{additional}
-<section class="panel" id="events"><h2>MSDGC event-volume agreement</h2>{_msdgc_table(msdgc_path)}
-{event_views}
-<div class="links">{''.join(downloads)}</div></section>
+<div class="links">{''.join(downloads)}</div>
 </div><script>
 document.querySelectorAll('[data-plot-selector]').forEach(select => {{
   select.addEventListener('change', () => {{
@@ -616,15 +637,20 @@ document.querySelectorAll('[data-plot-selector]').forEach(select => {{
   }});
 }});
 </script></body></html>"""
-    path = output / "dashboard.html"
+    path = Path(dashboard_path) if dashboard_path is not None else output / "dashboard.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html, encoding="utf-8")
-    if images is not None:
+    if images is not None and (dashboard_path is None or report_style):
         images = {**images, "convergence": progress_figure}
         if rmse_figure is not None:
             images["rmse"] = rmse_figure
         if unit_hydrographs is not None:
-            images["unit_hydrographs"] = unit_hydrographs
-        directory = output / "plots"
+            if unit_hydrographs.layout.updatemenus and show_parameters and "period" in parameters:
+                for period, rows in parameters.groupby("period"):
+                    images["unit_" + re.sub(r"\W+", "_", str(period))] = plot_period_unit_hydrographs(rows)
+            else:
+                images["unit_hydrographs"] = unit_hydrographs
+        directory = path.parent if dashboard_path is not None else output / "plots"
         directory.mkdir(exist_ok=True)
         if rmse_figure is None:
             (directory / "rmse.jpg").unlink(missing_ok=True)

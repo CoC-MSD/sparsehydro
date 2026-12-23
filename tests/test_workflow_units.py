@@ -272,15 +272,18 @@ def test_unit_hydrograph_period_dropdown_and_linear_triangles():
         "R": [0.2, 0.4, 0.3], "T": [2, 4, 3], "K": [2, 4, 1],
     })
     figure = plot_period_unit_hydrographs(parameters)
-    assert [trace.name for trace in figure.data] == ["Short", "Long", "Short"]
-    assert [trace.visible for trace in figure.data] == [True, True, False]
+    assert [trace.name for trace in figure.data] == ["Short", "Long", "Composite", "Short"]
+    assert [trace.visible for trace in figure.data] == [True, True, True, False]
+    composite = figure.data[2]
+    assert list(composite.x) == [0, 2, 4, 6, 20]
+    assert composite.y == pytest.approx([0, .4 / 6 + .02, .2 / 6 + .04, .035, 0])
     assert list(figure.data[1].x) == [0, 4, 20]
     assert list(figure.layout.xaxis.range) == [0, 20]
     assert figure.layout.xaxis.type == "linear"
-    for row, trace in zip(parameters.itertuples(), figure.data):
+    for row, trace in zip(parameters.itertuples(), (t for t in figure.data if t.name != "Composite")):
         assert trace.x[-1] * trace.y[1] / 2 == pytest.approx(row.R)
     buttons = figure.layout.updatemenus[0].buttons
     assert [button.label for button in buttons] == ["Winter", "Summer"]
-    assert list(buttons[1].args[0]["visible"]) == [False, False, True]
+    assert list(buttons[1].args[0]["visible"]) == [False, False, False, True]
     assert list(buttons[1].args[1]["xaxis.range"]) == [0, 6]
     assert figure.layout.title.text == "RTK Unit Hydrographs — Winter"
