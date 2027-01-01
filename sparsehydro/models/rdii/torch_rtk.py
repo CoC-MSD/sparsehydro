@@ -19,9 +19,9 @@ class TorchRTKModel(RDIIModel, ITorchModel):
     The notebook's fixed kT=0 permits exact dry-gap compression. An affine
     prefix scan replaces the serial soil-state loop; FFTs batch all trials.
     Snow and temperature-dependent recovery are deliberately rejected.
-    Defaults use the notebook's fixed ``ia_kT=0`` configuration. Specify
-    ``device="cuda"`` and ``dtype=torch.float32`` for GPU throughput, or use
-    the float64 default for numerical verification. Physical trial parameters
+    Defaults use the notebook's fixed ``ia_kT=0`` configuration and CUDA.
+    Pass ``device="cpu"`` for CPU execution. Use ``dtype=torch.float32`` for
+    GPU throughput or the float64 default for numerical verification. Physical trial parameters
     enter through ``forward(x, names)``; the registry holds their metadata.
     """
 

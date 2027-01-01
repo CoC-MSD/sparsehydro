@@ -11,6 +11,10 @@ from sparsehydro.models.rdii import IAModel, RDIIModel, RTKTriangle
 from sparsehydro.models.rdii.torch_rtk import TorchRTKModel
 
 
+requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+
+
+@requires_cuda
 @pytest.mark.parametrize("components", [334, 1000])
 def test_large_component_bank_matches_original_and_differentiates(components):
     """Verify large component bank matches original and differentiates.
@@ -77,6 +81,7 @@ def test_selection_mask_uses_held_out_data_without_changing_training_objective(d
         AdamSolver(starts=1, steps=4, selection_mask="training").solve(problem)
 
 
+@requires_cuda
 def test_small_physical_weights_survive_local_start_initialization():
     """Verify small physical weights survive local start initialization."""
     m = TorchRTKModel(ia_model=IAModel(kT=0), dtype=torch.float32)
@@ -94,6 +99,7 @@ def test_small_physical_weights_survive_local_start_initialization():
     assert result.pareto_X[0, 0] == pytest.approx(1e-5, abs=1e-10)
 
 
+@requires_cuda
 def test_adam_progress_and_early_stop_count_actual_population_evaluations():
     """Verify adam progress and early stop count actual population evaluations."""
     m = TorchRTKModel(ia_model=IAModel(kT=0))

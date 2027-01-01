@@ -16,7 +16,9 @@ prediction = model.predict()  # datetime, rdii_cfs, rdii_in, p_excess_in
 model.finalize()
 ```
 
-Specify device and dtype at construction. Float64 is the default for numerical
+The default device is CUDA. On CPU-only machines, use `TorchRTKModel(device="cpu")`.
+Pytest skips tests that require CUDA when PyTorch reports it unavailable.
+Float64 is the default for numerical
 verification; float32 enables the measured GPU throughput. Three triangles are
 the default. Pass an arbitrary list of `RTKTriangle` objects through
 `uh_components` to change capacity. For metric forcing, use `units="metric"`.

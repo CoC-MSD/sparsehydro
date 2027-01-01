@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+- **BREAKING** The `sparsehydro.calibration.solvers.nsga2` module was removed.
+  Use `from sparsehydro.calibration import NSGAIISolver`.
+- Add SWMM RTK models for NumPy and Torch with shared parameter bounds
+  and constraints.
+
+- Omit local CSV paths from the SWMM RTK calibration summary and skip
+  CUDA-dependent RTK tests when CUDA is unavailable.
 
 - Add fixed whole-storm holdouts and shared `WeightedRMSE` calibration so
   related events stay together and long storms do not dominate the score.

@@ -96,7 +96,10 @@ def test_adam_recovers_known_runoff_with_mask():
     np.testing.assert_allclose(result.pareto_F[0], problem.evaluate(result.pareto_X[0]), atol=1e-12)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+
+
+@requires_cuda
 def test_cuda_graph_matches_eager_updates():
     """Verify cuda graph matches eager updates."""
     from sparsehydro.calibration import CalibrationProblem, MSE
@@ -292,6 +295,7 @@ def test_reject_custom_physics_instead_of_silently_ignoring_it(custom):
         m.prepare(data)
 
 
+@requires_cuda
 @pytest.mark.parametrize("units", ["imperial", "metric"])
 def test_public_model_defaults_registry_and_solver_exports(units):
     """Verify public model defaults registry and solver exports.

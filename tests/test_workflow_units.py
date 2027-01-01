@@ -244,7 +244,7 @@ def test_report_package_keeps_only_dashboard_csvs_and_plot_images(tmp_path, shut
     assert "<iframe" not in html and "<script src=" not in html
 
 
-def test_notebook_event_csv_uses_saved_windows_directly(tmp_path, canonical, workflow_cells):
+def test_notebook_event_csv_uses_saved_windows_directly(tmp_path, canonical, workflow_cells, capsys):
     scope = canonical
     frame = scope["df"]
     csv = tmp_path / "events.csv"
@@ -256,6 +256,7 @@ def test_notebook_event_csv_uses_saved_windows_directly(tmp_path, canonical, wor
     with patch("plotly.basedatatypes.BaseFigure.show"), patch("sparsehydro.events.detect_events") as detect:
         scope["detect_events"] = detect
         exec(compile(cell, str(NOTEBOOK), "exec"), scope)
+    assert str(tmp_path) not in capsys.readouterr().out
     detect.assert_not_called()
     assert scope["candidates"] is None
     event, = scope["selected"]
